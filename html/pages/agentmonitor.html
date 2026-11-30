@@ -137,7 +137,7 @@
         </v-toolbar>
         <!-- A run has no row in the work-item table, and one still scanning has no items, so runs get their own cards. -->
         <div v-if="isExpandedSection('agentmonitor-inflight') && runs.length" class="d-flex flex-wrap ga-3 pa-4" role="list" :aria-label="i18n.ariaAgentMonitorRuns" data-aid="agentmonitor_runs">
-          <v-card v-for="run in runs" :key="run.id" variant="tonal" class="d-flex flex-column" role="listitem" :aria-labelledby="'agentmonitor-run-name-' + run.id" :data-aid="'agentmonitor_run_' + run.id">
+          <v-card v-for="run in runs" :key="run.id" variant="outlined" class="d-flex flex-column subtle-border" role="listitem" :aria-labelledby="'agentmonitor-run-name-' + run.id" :data-aid="'agentmonitor_run_' + run.id">
             <v-card-item class="px-4 pt-3 pb-2">
               <v-card-title :id="'agentmonitor-run-name-' + run.id" role="heading" aria-level="3" class="text-body-1 text-wrap">{{ run.automationName }}</v-card-title>
               <v-card-subtitle class="text-wrap" :data-aid="'agentmonitor_run_subtitle_' + run.id">{{ runCardSubtitle(run) }}</v-card-subtitle>
