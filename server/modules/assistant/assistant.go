@@ -1543,7 +1543,7 @@ func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, selector string
 	}
 
 	if !ac.toolGranted(selector, tool, isDelegate) {
-		logger.WithField("agentName", selector).Warn("refusing a tool the session's agent was not granted")
+		logger.WithField("toolSelector", selector).Warn("refusing a tool the session's agent was not granted")
 		return nil, ErrToolNotGranted
 	}
 
@@ -1662,13 +1662,13 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 	// continuation, then released before the delegation-resolution loop below (which
 	// re-acquires this or an ancestor session's lock via resolveDelegationSync's
 	// waitForLock continuation).
-	sess, history, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
+	sess, history, aiModel, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseLock()
 
-	result, toolErr := ac.ExecuteTool(ctx, modelForSession(sess, toolReq.Model), toolName, toolReq)
+	result, toolErr := ac.ExecuteTool(ctx, aiModel, toolName, toolReq)
 	if toolErr != nil {
 		logger.WithError(toolErr).Error("unable to execute tool")
 	}
@@ -1689,7 +1689,7 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 		// delegating session's delegate tool_use with a notice and resume it
 		// instead of nesting another sub-agent (under the lock we already hold).
 		if refusal := ac.delegationDepthRefusal(ctx, toolReq); refusal != nil {
-			response, err = ac.continueWithToolResultSync(ctx, sess, toolReq.SessionId, modelForSession(sess, toolReq.Model), refusal, history, lockHeld)
+			response, err = ac.continueWithToolResultSync(ctx, sess, toolReq.SessionId, aiModel, refusal, history, lockHeld)
 		} else {
 			// Release before startDelegationSync: the chaining loop below folds the
 			// child's result back into this session via a waitForLock continuation,
@@ -1701,8 +1701,6 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 		// A tool error (nil result, non-nil error) is wrapped as an error tool_result
 		// so the conversation can continue.
 		toolMsg := buildToolResultMessage(toolReq.ToolUseId, result, toolErr)
-		// Continue on the session's own model rather than the client-supplied model.
-		aiModel := modelForSession(sess, toolReq.Model)
 		response, err = ac.continueWithToolResultSync(ctx, sess, toolReq.SessionId, aiModel, toolMsg, history, lockHeld)
 	}
 	if err != nil {
@@ -1897,38 +1895,60 @@ func normalizeJSON(raw json.RawMessage) (v any, ok bool) {
 // exactly the tool the assistant asked to run (same name, same params). The caller
 // holds the session turn lock, so the decision can't race a concurrent resolution.
 // On success it returns the validated history -- which contains the request's
-// tool_use -- so the turn's continuation doesn't have to load it again.
-func (ac *AssistantCoordinator) validateToolRequest(ctx context.Context, sess *model.AssistantSession, toolReq *model.ToolRequest, toolName string) ([]*model.Message, error) {
+// tool_use -- so the turn's continuation doesn't have to load it again, and the
+// model of the turn that requested the tool.
+func (ac *AssistantCoordinator) validateToolRequest(ctx context.Context, sess *model.AssistantSession, toolReq *model.ToolRequest, toolName string) ([]*model.Message, string, error) {
 	if sess == nil {
-		return nil, server.ErrToolUseNotFound
+		return nil, "", server.ErrToolUseNotFound
 	}
 
-	messages, err := ac.loadSessionHistory(ctx, sess)
+	stored, err := ac.srv.Assistantstore.GetChatHistory(ctx, sess)
 	if err != nil {
-		return nil, err
+		log.FromContext(ctx).WithError(err).Error("unable to get chat history")
+		return nil, "", err
 	}
 
 	// The assistant turn carrying the tool_use is persisted asynchronously after it
 	// streams, so a fast approval (routine for sub-agent tools) can arrive before it
 	// lands. Poll with the same bounded backoff the continuation path uses before
 	// concluding the tool_use doesn't exist.
-	messages, found := ac.awaitToolUseTurn(ctx, sess, toolReq.ToolUseId, messages)
+	messages, reloaded, found := ac.awaitToolUseTurn(ctx, sess, toolReq.ToolUseId, HistoryToContext(stored))
 	if !found {
-		return nil, server.ErrToolUseNotFound
+		return nil, "", server.ErrToolUseNotFound
+	}
+	if reloaded != nil {
+		stored = reloaded
 	}
 
 	// Already-resolved is checked before name/params so a genuine retry of a
 	// completed request (identical payload) gets the more accurate error.
 	if toolResultInHistory(messages, toolReq.ToolUseId) {
-		return nil, server.ErrToolAlreadyResolved
+		return nil, "", server.ErrToolAlreadyResolved
 	}
 
 	toolUse := findToolUse(messages, toolReq.ToolUseId)
 	if toolUse.Name != toolName || !jsonEqual(toolReq.Params, toolUse.Input) {
-		return nil, server.ErrToolRequestMismatch
+		return nil, "", server.ErrToolRequestMismatch
 	}
 
-	return messages, nil
+	aiModel := toolUseModel(stored, toolReq.ToolUseId)
+	if aiModel == "" {
+		aiModel = modelForSession(sess, toolReq.Model)
+	}
+
+	return messages, aiModel, nil
+}
+
+// toolUseModel returns the model whose turn requested the tool, since the user
+// may switch agents mid-session; empty for legacy turns saved without one.
+func toolUseModel(history []*model.StoredMessage, toolUseId string) string {
+	for i := len(history) - 1; i >= 0; i-- {
+		msg := history[i]
+		if !msg.IsPartial() && toolUseInHistory([]*model.Message{msg.Message}, toolUseId) {
+			return msg.Model
+		}
+	}
+	return ""
 }
 
 // beginClientToolTurn is the shared prologue for a fresh client tool request
@@ -1937,11 +1957,12 @@ func (ac *AssistantCoordinator) validateToolRequest(ctx context.Context, sess *m
 // ErrToolTurnBusy (409) BEFORE the tool runs, so a retry of a busy request never
 // re-executes a (possibly non-idempotent) tool -- then loads the session record
 // and validates the request under the held lock. On success the caller owns the
-// idempotent release func and receives the session together with the validated
-// history. On error the lock has already been released.
-func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq *model.ToolRequest, toolName string) (*model.AssistantSession, []*model.Message, func(), error) {
+// idempotent release func and receives the session, the validated history, and
+// the model of the turn that requested the tool. On error the lock has already
+// been released.
+func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq *model.ToolRequest, toolName string) (*model.AssistantSession, []*model.Message, string, func(), error) {
 	if !ac.sessionLocks.tryLock(toolReq.SessionId) {
-		return nil, nil, nil, server.ErrToolTurnBusy
+		return nil, nil, "", nil, server.ErrToolTurnBusy
 	}
 
 	released := false
@@ -1953,13 +1974,13 @@ func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq
 	}
 
 	sess := ac.loadTurnSession(ctx, toolReq.SessionId)
-	messages, err := ac.validateToolRequest(ctx, sess, toolReq, toolName)
+	messages, aiModel, err := ac.validateToolRequest(ctx, sess, toolReq, toolName)
 	if err != nil {
 		release()
-		return nil, nil, nil, err
+		return nil, nil, "", nil, err
 	}
 
-	return sess, messages, release, nil
+	return sess, messages, aiModel, release, nil
 }
 
 // awaitToolUseTurn ensures the assistant turn that requested toolUseId is present
@@ -1971,31 +1992,35 @@ func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq
 // breaks, so a sub-agent tool's continuation routinely arrives first. Without its
 // own tool_use in history, allToolUsesResolved would vacuously pass and we would
 // SendStream an orphaned tool_result that the model API rejects. Reload with a short
-// bounded backoff until the turn lands; return the freshest history and whether the
-// tool_use was found. A nil session yields the input unchanged.
-func (ac *AssistantCoordinator) awaitToolUseTurn(ctx context.Context, sess *model.AssistantSession, toolUseId string, messages []*model.Message) ([]*model.Message, bool) {
+// bounded backoff until the turn lands; return the freshest history, the stored
+// history it was reloaded from (nil when not reloaded), and whether the tool_use
+// was found. A nil session yields the input unchanged.
+func (ac *AssistantCoordinator) awaitToolUseTurn(ctx context.Context, sess *model.AssistantSession, toolUseId string, messages []*model.Message) ([]*model.Message, []*model.StoredMessage, bool) {
 	if toolUseInHistory(messages, toolUseId) {
-		return messages, true
+		return messages, nil, true
 	}
 	if sess == nil {
-		return messages, false
+		return messages, nil, false
 	}
+	var stored []*model.StoredMessage
 	for attempt := 0; attempt < ac.toolUseTurnAttempts; attempt++ {
 		select {
 		case <-ctx.Done():
-			return messages, toolUseInHistory(messages, toolUseId)
+			return messages, stored, toolUseInHistory(messages, toolUseId)
 		case <-time.After(ac.toolUseTurnDelay):
 		}
-		reloaded, err := ac.loadSessionHistory(ctx, sess)
+		reloaded, err := ac.srv.Assistantstore.GetChatHistory(ctx, sess)
 		if err != nil {
+			log.FromContext(ctx).WithError(err).Error("unable to get chat history")
 			continue
 		}
-		messages = reloaded
+		stored = reloaded
+		messages = HistoryToContext(stored)
 		if toolUseInHistory(messages, toolUseId) {
-			return messages, true
+			return messages, stored, true
 		}
 	}
-	return messages, false
+	return messages, stored, false
 }
 
 // continueWithToolResultSync is the non-streaming twin of continueWithToolResult.
@@ -2041,7 +2066,7 @@ func (ac *AssistantCoordinator) continueWithToolResultSync(ctx context.Context, 
 	// continueWithToolResult) before deciding, so we never send an orphaned result.
 	turnPresent := true
 	if tr := firstToolResult(toolMsg); tr != nil {
-		messages, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
+		messages, _, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
 	}
 
 	messages, saveResult := ac.prepareToolResultPersist(ctx, messages, toolMsg, sessionId, aiModel)
@@ -2114,7 +2139,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 	// across execution and the continuation; on a dispatched turn it is handed to
 	// the turn's finalize so it stays held until the handler persists the assistant
 	// turn, then released.
-	sess, history, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
+	sess, history, aiModel, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
 	if err != nil {
 		return nil, err
 	}
@@ -2144,7 +2169,6 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 	// declined, then resume the assistant exactly as a normal tool result would.
 	if toolReq.Rejected {
 		toolMsg := buildRejectionResultMessage(toolReq.ToolUseId)
-		aiModel := modelForSession(sess, toolReq.Model)
 
 		turn, err := ac.continueWithToolResult(ctx, sess, toolReq.SessionId, aiModel, toolMsg, history, lockHeld)
 		if err == nil && turn != nil && len(toolMsg.ContentBlocks) > 0 {
@@ -2154,7 +2178,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 		return handOff(turn, err)
 	}
 
-	result, toolErr := ac.ExecuteTool(ctx, modelForSession(sess, toolReq.Model), toolName, toolReq)
+	result, toolErr := ac.ExecuteTool(ctx, aiModel, toolName, toolReq)
 	if toolErr != nil {
 		logger.WithError(toolErr).Error("unable to execute tool")
 	}
@@ -2168,7 +2192,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 			// delegating session's delegate tool_use with a notice and resume it
 			// instead of nesting another sub-agent (under the lock we already hold).
 			if refusal := ac.delegationDepthRefusal(ctx, toolReq); refusal != nil {
-				return handOff(ac.continueWithToolResult(ctx, sess, toolReq.SessionId, modelForSession(sess, toolReq.Model), refusal, history, lockHeld))
+				return handOff(ac.continueWithToolResult(ctx, sess, toolReq.SessionId, aiModel, refusal, history, lockHeld))
 			}
 			// Release before startDelegation: it operates on the child session and its
 			// failure path folds an error back into THIS session via a waitForLock
@@ -2180,10 +2204,6 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 	}
 
 	toolMsg := buildToolResultMessage(toolReq.ToolUseId, result, toolErr)
-
-	// Resume on the session's own model, not the client-supplied model, so the
-	// right agent/prompt continues the turn.
-	aiModel := modelForSession(sess, toolReq.Model)
 
 	turn, err = ac.continueWithToolResult(ctx, sess, toolReq.SessionId, aiModel, toolMsg, history, lockHeld)
 	if err == nil && turn != nil && len(toolMsg.ContentBlocks) > 0 {
@@ -2354,7 +2374,7 @@ func (ac *AssistantCoordinator) continueWithToolResult(ctx context.Context, sess
 	// preloaded history already contains the tool_use, so this is a no-op check.)
 	turnPresent := true
 	if tr := firstToolResult(toolMsg); tr != nil {
-		messages, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
+		messages, _, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
 	}
 
 	messages, saveResult := ac.prepareToolResultPersist(ctx, messages, toolMsg, sessionId, aiModel)

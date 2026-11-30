@@ -549,13 +549,16 @@ func TestToolInSession_BusyRejectsBeforeExecutingTool(t *testing.T) {
 }
 
 // The grant follows the session's stored agent, not the plain model the client sends.
-func TestToolInSession_GrantUsesSessionAgent(t *testing.T) {
+func TestToolInSession_GrantUsesTurnAgent(t *testing.T) {
 	tests := map[string]struct {
-		skills  []string
-		granted bool
+		sessionAgent string
+		turnAgent    string
+		granted      bool
 	}{
-		"skill grants the tool": {skills: []string{"Hunt"}, granted: true},
-		"no skill grants it":    {skills: []string{}},
+		"legacy turn uses the session's agent":       {sessionAgent: "Hunter", granted: true},
+		"legacy turn, session's agent lacks it":      {sessionAgent: "Loner"},
+		"switched to an agent that grants the tool":  {sessionAgent: "Loner", turnAgent: "Hunter", granted: true},
+		"switched to an agent that doesn't grant it": {sessionAgent: "Hunter", turnAgent: "Loner"},
 	}
 
 	for name, tc := range tests {
@@ -568,16 +571,20 @@ func TestToolInSession_GrantUsesSessionAgent(t *testing.T) {
 				const sessionId = "agent-session"
 
 				store := newFakeAssistantstore()
-				store.sessions[sessionId] = &model.AssistantSession{SessionId: sessionId, Model: "Loner"}
+				store.sessions[sessionId] = &model.AssistantSession{SessionId: sessionId, Model: tc.sessionAgent}
 				// Two tool_uses so the continuation coalesces instead of dispatching.
 				store.seed(sessionId, storedToolUseTurn("tu1", "tu2").Message)
+				store.msgs[sessionId][0].Model = tc.turnAgent
 
 				ctrl := gomock.NewController(t)
 				defer ctrl.Finish()
 				var sends int32
 				ac := newCoordinatorWithStore(t, ctrl, store, &sends)
 				ac.isAgentic = true
-				ac.agents = map[string]model.Agent{"Loner": {Name: "Loner", Enabled: true, AllowedSkills: tc.skills, CanDelegateTo: []string{}}}
+				ac.agents = map[string]model.Agent{
+					"Hunter": {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{}},
+					"Loner":  {Name: "Loner", Enabled: true, AllowedSkills: []string{}, CanDelegateTo: []string{}},
+				}
 				ac.SkillLibrary = map[string]model.Skill{"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true}}
 
 				var executed int32
@@ -599,6 +606,14 @@ func TestToolInSession_GrantUsesSessionAgent(t *testing.T) {
 
 				results := toolResults(store.messages(sessionId))
 				require.Len(t, results, 1)
+
+				wantModel := tc.turnAgent
+				if wantModel == "" {
+					wantModel = tc.sessionAgent
+				}
+				stored := store.msgs[sessionId]
+				assert.Equal(t, wantModel, stored[len(stored)-1].Model, "the continuation runs as the turn's agent")
+
 				if tc.granted {
 					assert.Equal(t, int32(1), atomic.LoadInt32(&executed))
 					assert.False(t, results[0].IsError)
@@ -1042,10 +1057,13 @@ func TestToolStreamInSession_ValidationAwaitsLateToolUseTurn(t *testing.T) {
 	// A real (small) backoff so the goroutine below can land the turn mid-poll.
 	ac.toolUseTurnDelay = 5 * time.Millisecond
 
+	// The session started on another model; the late turn's own model must win.
+	store.sessions[sessionId] = &model.AssistantSession{SessionId: sessionId, Model: "other-model@MyAdapter"}
+
 	// Simulate the streaming finalize persisting the tool_use turn a few polls in.
 	go func() {
 		time.Sleep(12 * time.Millisecond)
-		store.seed(sessionId, storedToolUseTurn("tu1").Message)
+		_ = store.SaveChat(context.Background(), storedToolUseTurn("tu1").Message.PrepareForStorage(sessionId, nil, "test-model@MyAdapter"))
 	}()
 
 	req := &model.ToolRequest{SessionId: sessionId, ToolUseId: "tu1", Model: "test-model@MyAdapter"}
@@ -1055,6 +1073,9 @@ func TestToolStreamInSession_ValidationAwaitsLateToolUseTurn(t *testing.T) {
 	turn.Response.Body.Close()
 
 	require.NoError(t, turn.Finalize([]byte("data: [DONE]\n\n")))
+
+	stored := store.msgs[sessionId]
+	assert.Equal(t, "test-model@MyAdapter", stored[len(stored)-1].Model, "the continuation runs as the late turn's model")
 }
 
 // --- user turns survive their request ------------------------------------
