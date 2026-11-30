@@ -53,6 +53,7 @@ var protocols = map[string]ProtocolRegistration{}
 
 var (
 	ErrToolNotFound       = errors.New("ERROR_ASSISTANT_TOOL_NOT_FOUND")
+	ErrToolNotGranted     = errors.New("ERROR_ASSISTANT_TOOL_NOT_GRANTED")
 	ErrRequestTooLarge    = errors.New("ERROR_ASSISTANT_REQUEST_TOO_LARGE")
 	ErrInvalidModel       = errors.New("ERROR_ASSISTANT_INVALID_MODEL")
 	ErrInvalidAgent       = errors.New("ERROR_ASSISTANT_INVALID_AGENT")
@@ -1528,6 +1529,7 @@ func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string
 	})
 
 	tool, ok := ac.FunctionLibrary[toolName]
+	isDelegate := false
 	if !ok {
 		ac.agentMu.RLock()
 		tool, ok = ac.DelegationLibrary[toolName]
@@ -1536,6 +1538,12 @@ func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string
 			logger.Error("tool not found")
 			return nil, ErrToolNotFound
 		}
+		isDelegate = true
+	}
+
+	if !ac.toolGranted(toolReq.Model, tool, isDelegate) {
+		logger.WithField("agentName", toolReq.Model).Warn("refusing a tool the session's agent was not granted")
+		return nil, ErrToolNotGranted
 	}
 
 	// A tool with no required inputs may be called with none.
@@ -1949,6 +1957,9 @@ func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq
 		release()
 		return nil, nil, nil, err
 	}
+
+	// ExecuteTool checks the grant against this, so it must be the session's agent.
+	toolReq.Model = modelForSession(sess, toolReq.Model)
 
 	return sess, messages, release, nil
 }
@@ -2992,12 +3003,62 @@ func buildToolResultMessage(toolUseId string, result *model.ToolResponse, toolEr
 	}
 }
 
+// Unknown and disabled skills grant nothing.
+func grantedTools(agent *model.Agent, skills map[string]model.Skill) map[string]struct{} {
+	granted := map[string]struct{}{}
+	for _, name := range agent.AllowedSkills {
+		skill, ok := skills[name]
+		if !ok || !skill.Enabled {
+			continue
+		}
+
+		for _, tool := range skill.Tools {
+			granted[tool] = struct{}{}
+		}
+	}
+
+	return granted
+}
+
+// toolGranted must match what buildToolConfig offers, so nothing unoffered runs.
+func (ac *AssistantCoordinator) toolGranted(selector string, tool Tool, isDelegate bool) bool {
+	if !ac.isAgentic {
+		return true
+	}
+
+	ac.agentMu.RLock()
+	defer ac.agentMu.RUnlock()
+
+	agent, isAgent := ac.agents[selector]
+	if !isAgent {
+		// A plain model gets every tool; a deleted agent's session matches no model.
+		return ac.resolveModel(selector) != nil
+	}
+
+	if !agent.Enabled {
+		return false
+	}
+
+	if isDelegate {
+		for _, target := range agent.CanDelegateTo {
+			if delegate, ok := ac.DelegationLibrary[target]; ok && delegate.GetName() == tool.GetName() {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	_, ok := grantedTools(&agent, ac.SkillLibrary)[tool.GetName()]
+
+	return ok
+}
+
 func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatRequest, agent *model.Agent) (err error) {
 	logger := log.FromContext(ctx)
 
 	req.System = agent.EffectivePrompt()
 
-	allowedTools := map[string]struct{}{}
 	seenSkills := map[string]struct{}{}
 	prompts := make([]string, 0, len(agent.AllowedSkills)+1)
 
@@ -3037,10 +3098,6 @@ func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatR
 		if guidance := skill.EffectiveGuidance(); guidance != "" {
 			prompts = append(prompts, guidance)
 		}
-
-		for _, tool := range skill.Tools {
-			allowedTools[tool] = struct{}{}
-		}
 	}
 
 	if ac.systemPromptAddendum != "" {
@@ -3049,6 +3106,7 @@ func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatR
 
 	req.SystemAppend = strings.Join(prompts, "\n\n")
 
+	allowedTools := grantedTools(agent, ac.SkillLibrary)
 	tools := make([]string, 0, len(allowedTools))
 	for tool := range allowedTools {
 		tools = append(tools, tool)
@@ -3058,7 +3116,13 @@ func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatR
 	delegationLibrary := ac.DelegationLibrary
 	ac.agentMu.RUnlock()
 
-	req.ToolConfig, err = buildToolConfig(ac.FunctionLibrary, delegationLibrary, tools, agent.CanDelegateTo) // build tools for this agent
+	// Missing means no one, as Agent Studio shows it; nil would offer every delegate.
+	delegates := agent.CanDelegateTo
+	if delegates == nil {
+		delegates = []string{}
+	}
+
+	req.ToolConfig, err = buildToolConfig(ac.FunctionLibrary, delegationLibrary, tools, delegates) // build tools for this agent
 	if err != nil {
 		logger.WithError(err).WithFields(log.Fields{
 			"agentName": agent.Name,

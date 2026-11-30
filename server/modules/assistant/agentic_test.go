@@ -617,6 +617,17 @@ func TestApplyBuiltinDefaults(t *testing.T) {
 		assert.Equal(t, "built-in hunter prompt\n\nalso check DNS", hunter.EffectivePrompt())
 	})
 
+	t.Run("omitted delegation falls back to the built-in", func(t *testing.T) {
+		ac, _ := builtinMergeCoordinator()
+		agents := map[string]model.Agent{
+			"Orchestrator": {Name: "Orchestrator", Enabled: true},
+		}
+
+		ac.applyBuiltinDefaults(agents)
+
+		assert.Equal(t, []string{"Hunter"}, agents["Orchestrator"].CanDelegateTo)
+	})
+
 	t.Run("stored delegation overrides the built-in", func(t *testing.T) {
 		ac, _ := builtinMergeCoordinator()
 		agents := map[string]model.Agent{

@@ -292,6 +292,111 @@ func TestAssistantCoordinator_ExecuteTool_EmptyParams(t *testing.T) {
 	}
 }
 
+// One agent per grant rule; executed records the tools that ran.
+func newGrantsCoordinator(executed *[]string) *AssistantCoordinator {
+	tool := func(name string) Tool {
+		return &mockTool{name: name, executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+			*executed = append(*executed, name)
+			return &model.ToolResponse{ToolName: name}, nil
+		}}
+	}
+	analyst := tool("delegate_to_Analyst")
+
+	return &AssistantCoordinator{
+		srv: &server.Server{Config: &config.ServerConfig{ClientParams: model.ClientParameters{AssistantParams: model.AssistantParameters{
+			AvailableModels: []model.ModelParameters{{ID: "plain-model", Adapter: "MyAdapter", Enabled: true}},
+		}}}},
+		isAgentic: true,
+		agents: map[string]model.Agent{
+			"Hunter":   {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt", "Off", "Missing"}, CanDelegateTo: []string{"Analyst"}},
+			"Loner":    {Name: "Loner", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{}},
+			"Open":     {Name: "Open", Enabled: true, AllowedSkills: []string{}},
+			"Disabled": {Name: "Disabled", Enabled: false, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
+		},
+		SkillLibrary: map[string]model.Skill{
+			"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true},
+			"Off":  {Name: "Off", Tools: []string{"send_notification"}, Enabled: false},
+		},
+		FunctionLibrary: map[string]Tool{
+			"query_events":      tool("query_events"),
+			"send_notification": tool("send_notification"),
+			"create_schedule":   tool("create_schedule"),
+		},
+		DelegationLibrary: map[string]Tool{"Analyst": analyst, "delegate_to_Analyst": analyst},
+	}
+}
+
+func TestAssistantCoordinator_ExecuteTool_Grants(t *testing.T) {
+	tests := map[string]struct {
+		selector   string
+		tool       string
+		nonAgentic bool
+		granted    bool
+	}{
+		"skill grants the tool":                    {selector: "Hunter", tool: "query_events", granted: true},
+		"no skill grants the tool":                 {selector: "Hunter", tool: "create_schedule"},
+		"disabled skill grants nothing":            {selector: "Hunter", tool: "send_notification"},
+		"delegation in CanDelegateTo":              {selector: "Hunter", tool: "delegate_to_Analyst", granted: true},
+		"delegation by agent name":                 {selector: "Hunter", tool: "Analyst", granted: true},
+		"delegation outside CanDelegateTo":         {selector: "Loner", tool: "delegate_to_Analyst"},
+		"delegation by name outside CanDelegateTo": {selector: "Loner", tool: "Analyst"},
+		"nil CanDelegateTo delegates to no one":    {selector: "Open", tool: "delegate_to_Analyst"},
+		"disabled agent runs nothing":              {selector: "Disabled", tool: "query_events"},
+		"plain model runs every tool":              {selector: "plain-model", tool: "create_schedule", granted: true},
+		"deleted agent runs nothing":               {selector: "Deleted", tool: "query_events"},
+		"empty selector runs nothing":              {selector: "", tool: "query_events"},
+		"non-agentic runs every tool":              {selector: "Loner", tool: "create_schedule", nonAgentic: true, granted: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var executed []string
+			ac := newGrantsCoordinator(&executed)
+			ac.isAgentic = !tc.nonAgentic
+			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
+
+			result, err := ac.ExecuteTool(ctx, tc.tool, &model.ToolRequest{Params: json.RawMessage(`{}`), Model: tc.selector})
+
+			if tc.granted {
+				assert.NoError(t, err)
+				assert.NotNil(t, result)
+				assert.Len(t, executed, 1)
+			} else {
+				assert.ErrorIs(t, err, ErrToolNotGranted)
+				assert.Nil(t, result)
+				assert.Empty(t, executed)
+			}
+		})
+	}
+}
+
+func TestAssistantCoordinator_ToolGranted_MatchesOffered(t *testing.T) {
+	var executed []string
+	ac := newGrantsCoordinator(&executed)
+
+	for _, agentName := range []string{"Hunter", "Loner", "Open"} {
+		agent := ac.agents[agentName]
+		req := &model.ChatRequest{}
+		assert.NoError(t, ac.setupAgent(context.Background(), req, &agent))
+
+		offered := map[string]bool{}
+		if req.ToolConfig != nil {
+			tc := &model.ToolConfig{}
+			assert.NoError(t, json.Unmarshal(req.ToolConfig, tc))
+			for _, spec := range tc.Tools {
+				offered[spec.Spec.Name] = true
+			}
+		}
+
+		for name, tool := range ac.FunctionLibrary {
+			assert.Equal(t, offered[name], ac.toolGranted(agentName, tool, false), "%s: %s", agentName, name)
+		}
+		for name, tool := range ac.DelegationLibrary {
+			assert.Equal(t, offered[tool.GetName()], ac.toolGranted(agentName, tool, true), "%s: %s", agentName, name)
+		}
+	}
+}
+
 func TestAssistantCoordinator_Balance(t *testing.T) {
 	testCases := []struct {
 		name           string
@@ -1552,6 +1657,7 @@ func TestAssistantCoordinator_ToolStreamInSession_DelegationKickoffAgentName(t *
 	ac := newChatInSessionCoordinator(t, mockAssistantstore, mockIO, "https://api.example.com")
 	ac.srv.Config.ClientParams.AssistantParams.AvailableModels = []model.ModelParameters{
 		{ID: "test-model", Adapter: "MyAdapter", Enabled: true},
+		{ID: "AgentClaude", Adapter: "SOAI", Enabled: true},
 	}
 	ac.isAgentic = true
 	ac.agents = map[string]model.Agent{

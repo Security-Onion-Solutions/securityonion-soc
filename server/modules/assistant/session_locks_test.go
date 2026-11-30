@@ -548,6 +548,70 @@ func TestToolInSession_BusyRejectsBeforeExecutingTool(t *testing.T) {
 	assert.Equal(t, int32(0), atomic.LoadInt32(&sends), "a coalesced continuation must not dispatch")
 }
 
+// The grant follows the session's stored agent, not the plain model the client sends.
+func TestToolInSession_GrantUsesSessionAgent(t *testing.T) {
+	tests := map[string]struct {
+		skills  []string
+		granted bool
+	}{
+		"skill grants the tool": {skills: []string{"Hunt"}, granted: true},
+		"no skill grants it":    {skills: []string{}},
+	}
+
+	for name, tc := range tests {
+		for _, streaming := range []bool{false, true} {
+			testName := name
+			if streaming {
+				testName += " streaming"
+			}
+			t.Run(testName, func(t *testing.T) {
+				const sessionId = "agent-session"
+
+				store := newFakeAssistantstore()
+				store.sessions[sessionId] = &model.AssistantSession{SessionId: sessionId, Model: "Loner"}
+				// Two tool_uses so the continuation coalesces instead of dispatching.
+				store.seed(sessionId, storedToolUseTurn("tu1", "tu2").Message)
+
+				ctrl := gomock.NewController(t)
+				defer ctrl.Finish()
+				var sends int32
+				ac := newCoordinatorWithStore(t, ctrl, store, &sends)
+				ac.isAgentic = true
+				ac.agents = map[string]model.Agent{"Loner": {Name: "Loner", Enabled: true, AllowedSkills: tc.skills, CanDelegateTo: []string{}}}
+				ac.SkillLibrary = map[string]model.Skill{"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true}}
+
+				var executed int32
+				ac.FunctionLibrary = map[string]Tool{
+					"query_events": &mockTool{name: "query_events", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+						atomic.AddInt32(&executed, 1)
+						return &model.ToolResponse{ToolName: "query_events", Result: "ok"}, nil
+					}},
+				}
+
+				req := &model.ToolRequest{SessionId: sessionId, ToolUseId: "tu1", Model: "test-model@MyAdapter"}
+				var err error
+				if streaming {
+					_, err = ac.ToolStreamInSession(userCtx(), req, "query_events")
+				} else {
+					_, err = ac.ToolInSession(userCtx(), req, "query_events")
+				}
+				require.NoError(t, err)
+
+				results := toolResults(store.messages(sessionId))
+				require.Len(t, results, 1)
+				if tc.granted {
+					assert.Equal(t, int32(1), atomic.LoadInt32(&executed))
+					assert.False(t, results[0].IsError)
+				} else {
+					assert.Equal(t, int32(0), atomic.LoadInt32(&executed))
+					assert.True(t, results[0].IsError)
+					assert.Equal(t, ErrToolNotGranted.Error(), results[0].Content[0].Text)
+				}
+			})
+		}
+	}
+}
+
 // A retried tool request (the UI resends a POST whose long-running tool timed out)
 // that lands AFTER the tool's result was persisted is turned away with
 // ErrToolAlreadyResolved (400) without re-executing the tool, dispatching a second

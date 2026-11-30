@@ -236,6 +236,13 @@ func newHeadlessFixtureWithStore(t *testing.T, ctrl *gomock.Controller, store se
 		},
 	}
 
+	analyst := &mockTool{name: "delegate_to_Analyst", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+		return &model.ToolResponse{
+			ToolName: "delegate_to_Analyst",
+			Result:   model.DelegationKickoff{ChildSessionId: "child-1", ChildModel: "Analyst", Objective: "child objective", AgentName: "Analyst"},
+		}, nil
+	}}
+
 	f.ac = &AssistantCoordinator{
 		srv:       srv,
 		IOManager: mockIO,
@@ -244,20 +251,13 @@ func newHeadlessFixtureWithStore(t *testing.T, ctrl *gomock.Controller, store se
 		},
 		isAgentic: true,
 		agents: map[string]model.Agent{
-			"Hunter":  {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt"}},
-			"Analyst": {Name: "Analyst", Enabled: true, AllowedSkills: []string{"Hunt"}},
+			"Hunter":  {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
+			"Analyst": {Name: "Analyst", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
 		},
-		agentMapping:    map[string]string{"Hunter": "test-model@MyAdapter", "Analyst": "test-model@MyAdapter"},
-		SkillLibrary:    map[string]model.Skill{"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true}},
-		FunctionLibrary: map[string]Tool{"query_events": f.tool},
-		DelegationLibrary: map[string]Tool{
-			"delegate_to_Analyst": &mockTool{name: "delegate_to_Analyst", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
-				return &model.ToolResponse{
-					ToolName: "delegate_to_Analyst",
-					Result:   model.DelegationKickoff{ChildSessionId: "child-1", ChildModel: "Analyst", Objective: "child objective", AgentName: "Analyst"},
-				}, nil
-			}},
-		},
+		agentMapping:         map[string]string{"Hunter": "test-model@MyAdapter", "Analyst": "test-model@MyAdapter"},
+		SkillLibrary:         map[string]model.Skill{"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true}},
+		FunctionLibrary:      map[string]Tool{"query_events": f.tool},
+		DelegationLibrary:    map[string]Tool{"Analyst": analyst, "delegate_to_Analyst": analyst},
 		agentSessionMaxTurns: 20,
 		toolUseTurnAttempts:  DEFAULT_TOOL_USE_TURN_ATTEMPTS,
 	}
@@ -672,6 +672,48 @@ func TestRunAgentSession_ToolFailureResolvesAsErrorResult(t *testing.T) {
 			assert.Equal(t, "t1", last.ContentBlocks[0].ToolResult.ToolUseId)
 			assert.True(t, last.ContentBlocks[0].ToolResult.IsError)
 			assertUnlocked(t, f.ac, res.SessionId)
+		})
+	}
+}
+
+// The refusal resolves as an error result and the run continues.
+func TestRunAgentSession_UngrantedToolRefused(t *testing.T) {
+	tests := map[string]struct {
+		tool        string
+		noDelegates bool
+	}{
+		"tool no skill grants":             {tool: "create_schedule"},
+		"delegation outside CanDelegateTo": {tool: "delegate_to_Analyst", noDelegates: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			f := newHeadlessFixture(t, ctrl, sseToolUses(sseToolCall{"t1", tc.tool, `{}`}), sseText("done"))
+			ran := false
+			f.ac.FunctionLibrary["create_schedule"] = &mockTool{name: "create_schedule", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+				ran = true
+				return &model.ToolResponse{ToolName: "create_schedule"}, nil
+			}}
+			if tc.noDelegates {
+				hunter := f.ac.agents["Hunter"]
+				hunter.CanDelegateTo = []string{}
+				f.ac.agents["Hunter"] = hunter
+			}
+
+			res, err := f.ac.RunAgentSession(userCtx(), baseRequest())
+			require.NoError(t, err)
+			assert.Equal(t, "done", res.FinalText)
+			assert.False(t, ran)
+			// No child session: the delegation never started.
+			assert.Equal(t, 2, f.script.count())
+
+			results := toolResults(f.store.messages(res.SessionId))
+			require.Len(t, results, 1)
+			assert.True(t, results[0].IsError)
+			assert.Equal(t, ErrToolNotGranted.Error(), results[0].Content[0].Text)
 		})
 	}
 }
