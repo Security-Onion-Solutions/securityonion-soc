@@ -244,7 +244,7 @@ func TestAssistantCoordinator_ExecuteTool(t *testing.T) {
 
 			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
 
-			result, err := ac.ExecuteTool(ctx, tc.toolName, &model.ToolRequest{Params: json.RawMessage(tc.params)})
+			result, err := ac.ExecuteTool(ctx, "", tc.toolName, &model.ToolRequest{Params: json.RawMessage(tc.params)})
 
 			if tc.expectedError != nil {
 				assert.Error(t, err)
@@ -285,7 +285,7 @@ func TestAssistantCoordinator_ExecuteTool_EmptyParams(t *testing.T) {
 			}
 			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
 
-			_, err := ac.ExecuteTool(ctx, "test_tool", &model.ToolRequest{Params: params})
+			_, err := ac.ExecuteTool(ctx, "", "test_tool", &model.ToolRequest{Params: params})
 			assert.NoError(t, err, name)
 			assert.Equal(t, tc.expected, strings.TrimSpace(string(received)), name)
 		}
@@ -342,7 +342,8 @@ func TestAssistantCoordinator_ExecuteTool_Grants(t *testing.T) {
 		"delegation by name outside CanDelegateTo": {selector: "Loner", tool: "Analyst"},
 		"nil CanDelegateTo delegates to no one":    {selector: "Open", tool: "delegate_to_Analyst"},
 		"disabled agent runs nothing":              {selector: "Disabled", tool: "query_events"},
-		"plain model runs every tool":              {selector: "plain-model", tool: "create_schedule", granted: true},
+		"plain model runs every function tool":     {selector: "plain-model", tool: "create_schedule", granted: true},
+		"plain model runs no delegates":            {selector: "plain-model", tool: "delegate_to_Analyst"},
 		"deleted agent runs nothing":               {selector: "Deleted", tool: "query_events"},
 		"empty selector runs nothing":              {selector: "", tool: "query_events"},
 		"non-agentic runs every tool":              {selector: "Loner", tool: "create_schedule", nonAgentic: true, granted: true},
@@ -355,7 +356,7 @@ func TestAssistantCoordinator_ExecuteTool_Grants(t *testing.T) {
 			ac.isAgentic = !tc.nonAgentic
 			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
 
-			result, err := ac.ExecuteTool(ctx, tc.tool, &model.ToolRequest{Params: json.RawMessage(`{}`), Model: tc.selector})
+			result, err := ac.ExecuteTool(ctx, tc.selector, tc.tool, &model.ToolRequest{Params: json.RawMessage(`{}`)})
 
 			if tc.granted {
 				assert.NoError(t, err)
@@ -374,25 +375,33 @@ func TestAssistantCoordinator_ToolGranted_MatchesOffered(t *testing.T) {
 	var executed []string
 	ac := newGrantsCoordinator(&executed)
 
-	for _, agentName := range []string{"Hunter", "Loner", "Open"} {
-		agent := ac.agents[agentName]
-		req := &model.ChatRequest{}
-		assert.NoError(t, ac.setupAgent(context.Background(), req, &agent))
+	// A plain model is offered the coordinator's default config, as Init builds it.
+	var err error
+	ac.toolConfig, err = buildToolConfig(ac.FunctionLibrary, nil, nil, nil)
+	assert.NoError(t, err)
+
+	for _, selector := range []string{"Hunter", "Loner", "Open", "plain-model"} {
+		config := ac.toolConfig
+		if agent, isAgent := ac.agents[selector]; isAgent {
+			req := &model.ChatRequest{}
+			assert.NoError(t, ac.setupAgent(context.Background(), req, &agent))
+			config = req.ToolConfig
+		}
 
 		offered := map[string]bool{}
-		if req.ToolConfig != nil {
+		if config != nil {
 			tc := &model.ToolConfig{}
-			assert.NoError(t, json.Unmarshal(req.ToolConfig, tc))
+			assert.NoError(t, json.Unmarshal(config, tc))
 			for _, spec := range tc.Tools {
 				offered[spec.Spec.Name] = true
 			}
 		}
 
 		for name, tool := range ac.FunctionLibrary {
-			assert.Equal(t, offered[name], ac.toolGranted(agentName, tool, false), "%s: %s", agentName, name)
+			assert.Equal(t, offered[name], ac.toolGranted(selector, tool, false), "%s: %s", selector, name)
 		}
 		for name, tool := range ac.DelegationLibrary {
-			assert.Equal(t, offered[tool.GetName()], ac.toolGranted(agentName, tool, true), "%s: %s", agentName, name)
+			assert.Equal(t, offered[tool.GetName()], ac.toolGranted(selector, tool, true), "%s: %s", selector, name)
 		}
 	}
 }
@@ -1657,17 +1666,17 @@ func TestAssistantCoordinator_ToolStreamInSession_DelegationKickoffAgentName(t *
 	ac := newChatInSessionCoordinator(t, mockAssistantstore, mockIO, "https://api.example.com")
 	ac.srv.Config.ClientParams.AssistantParams.AvailableModels = []model.ModelParameters{
 		{ID: "test-model", Adapter: "MyAdapter", Enabled: true},
-		{ID: "AgentClaude", Adapter: "SOAI", Enabled: true},
 	}
 	ac.isAgentic = true
 	ac.agents = map[string]model.Agent{
+		"Coordinator": {Name: "Coordinator", AllowedSkills: []string{}, CanDelegateTo: []string{"Test Hunter"}, Enabled: true},
 		"Test Hunter": {Name: "Test Hunter", Prompt: "hunt things", AllowedSkills: []string{}, Enabled: true},
 	}
-	ac.agentMapping = map[string]string{"Test Hunter": "test-model@MyAdapter"}
+	ac.agentMapping = map[string]string{"Coordinator": "test-model@MyAdapter", "Test Hunter": "test-model@MyAdapter"}
 
 	delegate := NewDelegateTool("Test Hunter", "Test Hunter", "an event hunting agent")
 	assert.Equal(t, "delegate_to_Test_Hunter", delegate.GetName())
-	ac.DelegationLibrary = map[string]Tool{delegate.GetName(): delegate}
+	ac.DelegationLibrary = map[string]Tool{"Test Hunter": delegate, delegate.GetName(): delegate}
 
 	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
 
@@ -1675,7 +1684,7 @@ func TestAssistantCoordinator_ToolStreamInSession_DelegationKickoffAgentName(t *
 		SessionId: "parent-session",
 		ToolUseId: "delegate-tooluse",
 		Params:    json.RawMessage(`{"objective":"find DNS beacons","context":"c","expected_output":"o"}`),
-		Model:     "AgentClaude@SOAI",
+		Model:     "Coordinator",
 	}, delegate.GetName())
 
 	assert.NoError(t, err)

@@ -1018,6 +1018,46 @@ func TestSaveAgentAcceptsArrayEncoding(t *testing.T) {
 	assert.Contains(t, lines[0], `"name":"Hunter"`)
 }
 
+func TestSaveAgentMissingDelegation(t *testing.T) {
+	tests := map[string]struct {
+		name string
+		want string
+	}{
+		"custom agent delegates to no one":     {name: "Triage", want: `"canDelegateTo":[]`},
+		"system agent keeps its built-in list": {name: "Orchestrator", want: `"canDelegateTo":null`},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ac, store := configWriteCoordinator("")
+
+			require.NoError(t, ac.SaveAgent(context.Background(), tc.name, &model.StoredAgent{Name: tc.name}))
+
+			lines := store.lastWritten()
+			require.Len(t, lines, 1)
+			assert.Contains(t, lines[0], tc.want)
+		})
+	}
+}
+
+func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
+	ac, store := configWriteCoordinator("")
+	store.settings = []*model.Setting{{Id: ConfigSettingAgents, Value: `{"name":"Triage","enabled":true}
+{"name":"Scout","enabled":true,"canDelegateTo":[]}`}}
+	h := memory.New()
+	ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
+
+	ac.reloadAgentConfiguration(ctx)
+
+	var warned []any
+	for _, e := range h.Entries {
+		if e.Message == "agent has no canDelegateTo, so it delegates to no one" {
+			warned = append(warned, e.Fields.Get("agentName"))
+		}
+	}
+	assert.Equal(t, []any{"Triage"}, warned)
+}
+
 func TestSaveAgentRequiresName(t *testing.T) {
 	ac, store := configWriteCoordinator("")
 

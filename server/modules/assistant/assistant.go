@@ -1440,7 +1440,7 @@ func (ac *AssistantCoordinator) Send(ctx context.Context, aiModel string, messag
 			for _, content := range responses[i].ContentBlocks {
 				if content.Type == "tool_use" {
 					// Execute the tool and add result back to conversation
-					result, err := ac.ExecuteTool(ctx, content.Name, &model.ToolRequest{Params: content.Input, Model: aiModel})
+					result, err := ac.ExecuteTool(ctx, aiModel, content.Name, &model.ToolRequest{Params: content.Input, Model: aiModel})
 					if err != nil {
 						logger.WithError(err).WithField("toolName", content.Name).Error("failed to execute tool")
 						continue
@@ -1522,7 +1522,8 @@ func (ac *AssistantCoordinator) SendStream(ctx context.Context, aiModel string, 
 	return res, aux, nil
 }
 
-func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
+// ExecuteTool refuses a tool that selector, the session's agent or model, isn't offered.
+func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, selector string, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
 	logger := log.FromContext(ctx).WithFields(log.Fields{
 		"toolName":  toolName,
 		"toolUseId": toolReq.ToolUseId,
@@ -1541,8 +1542,8 @@ func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string
 		isDelegate = true
 	}
 
-	if !ac.toolGranted(toolReq.Model, tool, isDelegate) {
-		logger.WithField("agentName", toolReq.Model).Warn("refusing a tool the session's agent was not granted")
+	if !ac.toolGranted(selector, tool, isDelegate) {
+		logger.WithField("agentName", selector).Warn("refusing a tool the session's agent was not granted")
 		return nil, ErrToolNotGranted
 	}
 
@@ -1667,7 +1668,7 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 	}
 	defer releaseLock()
 
-	result, toolErr := ac.ExecuteTool(ctx, toolName, toolReq)
+	result, toolErr := ac.ExecuteTool(ctx, modelForSession(sess, toolReq.Model), toolName, toolReq)
 	if toolErr != nil {
 		logger.WithError(toolErr).Error("unable to execute tool")
 	}
@@ -1958,9 +1959,6 @@ func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq
 		return nil, nil, nil, err
 	}
 
-	// ExecuteTool checks the grant against this, so it must be the session's agent.
-	toolReq.Model = modelForSession(sess, toolReq.Model)
-
 	return sess, messages, release, nil
 }
 
@@ -2156,7 +2154,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 		return handOff(turn, err)
 	}
 
-	result, toolErr := ac.ExecuteTool(ctx, toolName, toolReq)
+	result, toolErr := ac.ExecuteTool(ctx, modelForSession(sess, toolReq.Model), toolName, toolReq)
 	if toolErr != nil {
 		logger.WithError(toolErr).Error("unable to execute tool")
 	}
@@ -3031,8 +3029,8 @@ func (ac *AssistantCoordinator) toolGranted(selector string, tool Tool, isDelega
 
 	agent, isAgent := ac.agents[selector]
 	if !isAgent {
-		// A plain model gets every tool; a deleted agent's session matches no model.
-		return ac.resolveModel(selector) != nil
+		// A plain model is offered no delegates; a deleted agent's session matches no model.
+		return !isDelegate && ac.resolveModel(selector) != nil
 	}
 
 	if !agent.Enabled {

@@ -405,7 +405,7 @@ func (ac *AssistantCoordinator) runAgentTool(ctx context.Context, sess *model.As
 
 	// The tool gets its own idle window; the next model turn starts a fresh one.
 	toolCtx, cancelTool := ac.agentToolContext(ctx)
-	resp, toolErr := ac.ExecuteTool(toolCtx, cb.Name, toolReq)
+	resp, toolErr := ac.ExecuteTool(toolCtx, sess.Model, cb.Name, toolReq)
 	stopped := toolCtx.Err() != nil
 	cancelTool()
 

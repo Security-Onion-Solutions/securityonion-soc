@@ -219,18 +219,18 @@ func (mr *MockAssistantManagerMockRecorder) Embed(ctx, aiModel, input any) *gomo
 }
 
 // ExecuteTool mocks base method.
-func (m *MockAssistantManager) ExecuteTool(ctx context.Context, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
+func (m *MockAssistantManager) ExecuteTool(ctx context.Context, selector, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ExecuteTool", ctx, toolName, toolReq)
+	ret := m.ctrl.Call(m, "ExecuteTool", ctx, selector, toolName, toolReq)
 	ret0, _ := ret[0].(*model.ToolResponse)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ExecuteTool indicates an expected call of ExecuteTool.
-func (mr *MockAssistantManagerMockRecorder) ExecuteTool(ctx, toolName, toolReq any) *gomock.Call {
+func (mr *MockAssistantManagerMockRecorder) ExecuteTool(ctx, selector, toolName, toolReq any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExecuteTool", reflect.TypeOf((*MockAssistantManager)(nil).ExecuteTool), ctx, toolName, toolReq)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExecuteTool", reflect.TypeOf((*MockAssistantManager)(nil).ExecuteTool), ctx, selector, toolName, toolReq)
 }
 
 // FilterEvents mocks base method.

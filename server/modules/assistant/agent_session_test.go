@@ -718,6 +718,37 @@ func TestRunAgentSession_UngrantedToolRefused(t *testing.T) {
 	}
 }
 
+func TestRunAgentSession_ChildHeldToItsOwnGrants(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newHeadlessFixture(t, ctrl,
+		sseToolUses(sseToolCall{"d1", "delegate_to_Analyst", `{"objective":"x"}`}),
+		sseToolUses(sseToolCall{"c1", "create_schedule", `{}`}),
+		sseText("child answer"),
+		sseText("final"))
+	ran := false
+	f.ac.FunctionLibrary["create_schedule"] = &mockTool{name: "create_schedule", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+		ran = true
+		return &model.ToolResponse{ToolName: "create_schedule"}, nil
+	}}
+	f.ac.SkillLibrary["Schedule"] = model.Skill{Name: "Schedule", Tools: []string{"create_schedule"}, Enabled: true}
+	hunter := f.ac.agents["Hunter"]
+	hunter.AllowedSkills = []string{"Hunt", "Schedule"}
+	f.ac.agents["Hunter"] = hunter
+
+	res, err := f.ac.RunAgentSession(userCtx(), baseRequest())
+	require.NoError(t, err)
+	assert.Equal(t, "final", res.FinalText)
+	assert.False(t, ran)
+
+	results := toolResults(f.store.messages("child-1"))
+	require.Len(t, results, 1)
+	assert.Equal(t, "c1", results[0].ToolUseId)
+	assert.True(t, results[0].IsError)
+	assert.Equal(t, ErrToolNotGranted.Error(), results[0].Content[0].Text)
+}
+
 // A child that fails resolves the parent's delegate tool_use with the error; only a
 // cancelled run stops the parent.
 func TestRunAgentSession_FailedChildResolvesAsErrorResult(t *testing.T) {
