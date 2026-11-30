@@ -1042,8 +1042,9 @@ func TestSaveAgentMissingDelegation(t *testing.T) {
 
 func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
 	ac, store := configWriteCoordinator("")
-	store.settings = []*model.Setting{{Id: ConfigSettingAgents, Value: `{"name":"Triage","enabled":true}
-{"name":"Scout","enabled":true,"canDelegateTo":[]}`}}
+	// Disabled, so they stay listed without a model mapping.
+	store.settings = []*model.Setting{{Id: ConfigSettingAgents, Value: `{"name":"Triage","enabled":false}
+{"name":"Scout","enabled":false,"canDelegateTo":[]}`}}
 	h := memory.New()
 	ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
 
@@ -1051,11 +1052,15 @@ func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
 
 	var warned []any
 	for _, e := range h.Entries {
-		if e.Message == "agent has no canDelegateTo, so it delegates to no one" {
+		if strings.HasPrefix(e.Message, "agent has no canDelegateTo") {
 			warned = append(warned, e.Fields.Get("agentName"))
+			assert.Equal(t, ConfigSettingAgents, e.Fields.Get("setting"))
 		}
 	}
 	assert.Equal(t, []any{"Triage"}, warned)
+
+	assert.Equal(t, []string{}, ac.agents["Triage"].CanDelegateTo)
+	assert.Equal(t, []string{}, ac.agents["Scout"].CanDelegateTo)
 }
 
 func TestSaveAgentRequiresName(t *testing.T) {

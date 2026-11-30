@@ -310,7 +310,6 @@ func newGrantsCoordinator(executed *[]string) *AssistantCoordinator {
 		agents: map[string]model.Agent{
 			"Hunter":   {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt", "Off", "Missing"}, CanDelegateTo: []string{"Analyst"}},
 			"Loner":    {Name: "Loner", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{}},
-			"Open":     {Name: "Open", Enabled: true, AllowedSkills: []string{}},
 			"Disabled": {Name: "Disabled", Enabled: false, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
 		},
 		SkillLibrary: map[string]model.Skill{
@@ -340,7 +339,6 @@ func TestAssistantCoordinator_ExecuteTool_Grants(t *testing.T) {
 		"delegation by agent name":                 {selector: "Hunter", tool: "Analyst", granted: true},
 		"delegation outside CanDelegateTo":         {selector: "Loner", tool: "delegate_to_Analyst"},
 		"delegation by name outside CanDelegateTo": {selector: "Loner", tool: "Analyst"},
-		"nil CanDelegateTo delegates to no one":    {selector: "Open", tool: "delegate_to_Analyst"},
 		"disabled agent runs nothing":              {selector: "Disabled", tool: "query_events"},
 		"plain model runs every function tool":     {selector: "plain-model", tool: "create_schedule", granted: true},
 		"plain model runs no delegates":            {selector: "plain-model", tool: "delegate_to_Analyst"},
@@ -380,7 +378,7 @@ func TestAssistantCoordinator_ToolGranted_MatchesOffered(t *testing.T) {
 	ac.toolConfig, err = buildToolConfig(ac.FunctionLibrary, nil, nil, nil)
 	assert.NoError(t, err)
 
-	for _, selector := range []string{"Hunter", "Loner", "Open", "plain-model"} {
+	for _, selector := range []string{"Hunter", "Loner", "plain-model"} {
 		config := ac.toolConfig
 		if agent, isAgent := ac.agents[selector]; isAgent {
 			req := &model.ChatRequest{}

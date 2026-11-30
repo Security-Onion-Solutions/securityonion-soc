@@ -3114,13 +3114,7 @@ func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatR
 	delegationLibrary := ac.DelegationLibrary
 	ac.agentMu.RUnlock()
 
-	// Missing means no one, as Agent Studio shows it; nil would offer every delegate.
-	delegates := agent.CanDelegateTo
-	if delegates == nil {
-		delegates = []string{}
-	}
-
-	req.ToolConfig, err = buildToolConfig(ac.FunctionLibrary, delegationLibrary, tools, delegates) // build tools for this agent
+	req.ToolConfig, err = buildToolConfig(ac.FunctionLibrary, delegationLibrary, tools, agent.CanDelegateTo) // build tools for this agent
 	if err != nil {
 		logger.WithError(err).WithFields(log.Fields{
 			"agentName": agent.Name,

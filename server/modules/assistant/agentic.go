@@ -89,9 +89,16 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 		ac.restoreMissingBuiltins(newAgents, newMapping)
 		ac.ensureEnabledOrchestrator(ctx, newAgents)
 
+		// Set once here, so nil never reaches buildToolConfig, where it offers every delegate.
 		for name, agent := range newAgents {
 			if agent.CanDelegateTo == nil {
-				logger.WithField("agentName", name).Warn("agent has no canDelegateTo, so it delegates to no one")
+				logger.WithFields(log.Fields{
+					"agentName": name,
+					"setting":   ConfigSettingAgents,
+				}).Warn("agent has no canDelegateTo, so it delegates to no one; set it to the agents it may delegate to, or [] to confirm none")
+
+				agent.CanDelegateTo = []string{}
+				newAgents[name] = agent
 			}
 		}
 		ac.agents = newAgents
