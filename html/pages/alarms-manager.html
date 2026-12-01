@@ -7,6 +7,16 @@
 
   <v-data-table :loading="loading" :sort-by="alarmSortBy" @update:sort-by="val => alarmSortBy = val" @update:items-per-page="val => alarmItemsPerPage = val"
     :items-per-page-options="alarmItemsPerPageOptions" :items-per-page="alarmItemsPerPage" :headers="tableHeaders" :items="alarms" :search="alarmSearch" data-aid="alarms_table">
+    <template #no-data>
+      <div v-if="alarms.length === 0" class="text-center py-4" data-aid="alarms_empty_state">
+        <div>{{ i18n.alarmNoAlarms }}</div>
+        <template v-if="$root.isUserAdmin() && hasExampleAlarms && alarmsLoaded">
+          <div class="text-caption text-medium-emphasis mt-1">{{ i18n.alarmExamplesHint }}</div>
+          <v-btn variant="tonal" color="primary" class="mt-3" @click="showAddExamples()" data-aid="alarms_examples_empty_button">{{ i18n.alarmAddExamples }}</v-btn>
+        </template>
+      </div>
+      <div v-else data-aid="alarms_no_results">{{ i18n.noSearchResults }}</div>
+    </template>
     <template #item.state="{ item }">
       <v-chip size="small" :color="getAlarmStateColor(item)" :variant="getAlarmStateVariant(item)" density="compact" :prepend-icon="getAlarmStateIcon(item)" data-aid="alarm_state_chip">
         {{ getAlarmStateLabel(item) }}
@@ -182,6 +192,56 @@
         <v-spacer></v-spacer>
         <v-btn variant="text" @click="alarmDialog = false" data-aid="alarm_form_cancel">{{ i18n.cancel }}</v-btn>
         <v-btn color="primary" variant="flat" @click="saveAlarm()" data-aid="alarm_form_save">{{ i18n.save }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+
+  <v-dialog v-model="examplesDialog" persistent max-width="750" scrollable data-aid="alarms_examples_dialog">
+    <v-card>
+      <v-card-title id="alarms_examples_title" class="py-4" role="heading" aria-level="2">
+        {{ i18n.alarmAddExamples }}
+      </v-card-title>
+      <v-card-text>
+        <p class="text-body-2 text-medium-emphasis mb-3">{{ i18n.alarmExamplesDescription }}</p>
+        <v-alert v-if="examplesFailedNames.length > 0" type="error" variant="tonal" class="mb-3" data-aid="alarms_examples_failed">
+          <div>{{ i18n.alarmExamplesFailed }}</div>
+          <ul class="pl-6 mt-1">
+            <li v-for="(name, idx) in examplesFailedNames" :key="idx">{{ name }}</li>
+          </ul>
+        </v-alert>
+        <div role="group" aria-labelledby="alarms_examples_title">
+          <div v-for="entry in exampleAlarms" :key="entry.index" class="d-flex flex-wrap align-center ga-2 py-1 border-b" :data-aid="'alarms_examples_' + entry.index + '_row'">
+            <v-checkbox v-model="examplesSelected" :value="entry.index" :label="entry.alarm.name" hide-details density="compact" class="flex-grow-0" :aria-describedby="exampleDescriptionIds(entry)" :data-aid="'alarms_examples_' + entry.index + '_checkbox'"></v-checkbox>
+            <v-chip v-if="entry.used" :id="'alarms_examples_' + entry.index + '_exists'" size="x-small" variant="outlined" density="compact" :data-aid="'alarms_examples_' + entry.index + '_exists'">{{ i18n.alarmExamplesExists }}</v-chip>
+            <v-spacer></v-spacer>
+            <span :id="'alarms_examples_' + entry.index + '_condition'" class="text-body-2">{{ getMetricDisplay(entry.alarm) }} {{ formatCondition(entry.alarm) }}</span>
+            <v-chip :id="'alarms_examples_' + entry.index + '_severity'" size="x-small" :color="colorSeverity(entry.alarm.severity)" variant="flat" density="compact">{{ getSeverityLabel(entry.alarm.severity) }}</v-chip>
+          </div>
+        </div>
+      </v-card-text>
+      <v-card-actions class="px-6 py-4">
+        <v-spacer></v-spacer>
+        <v-btn variant="text" @click="examplesDialog = false" data-aid="alarms_examples_cancel">{{ i18n.cancel }}</v-btn>
+        <v-btn color="primary" variant="flat" :disabled="examplesSelected.length === 0 || loading" @click="addExamples()" data-aid="alarms_examples_add">{{ i18n.add }}</v-btn>
+      </v-card-actions>
+    </v-card>
+  </v-dialog>
+
+  <v-dialog v-model="examplesDuplicateDialog" persistent max-width="480" data-aid="alarms_examples_duplicate_dialog">
+    <v-card>
+      <v-card-title class="text-headline-small">
+        {{ i18n.alarmExamplesDuplicateTitle }}
+      </v-card-title>
+      <v-card-text>
+        <p>{{ i18n.alarmExamplesDuplicateMessage }}</p>
+        <ul class="pl-6 mt-2">
+          <li v-for="(name, idx) in selectedDuplicateNames()" :key="idx">{{ name }}</li>
+        </ul>
+      </v-card-text>
+      <v-card-actions class="px-4 py-3">
+        <v-spacer></v-spacer>
+        <v-btn variant="text" @click="examplesDuplicateDialog = false" data-aid="alarms_examples_duplicate_cancel">{{ i18n.cancel }}</v-btn>
+        <v-btn color="primary" variant="flat" :disabled="loading" @click="importExamples()" data-aid="alarms_examples_duplicate_confirm">{{ i18n.alarmExamplesAddAnyway }}</v-btn>
       </v-card-actions>
     </v-card>
   </v-dialog>

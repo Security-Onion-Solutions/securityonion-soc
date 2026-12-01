@@ -332,6 +332,8 @@ type GridParameters struct {
 	MaxUploadSize    uint64            `json:"maxUploadSize,omitempty"`
 	StaleMetricsMs   uint64            `json:"staleMetricsMs,omitempty"`
 	MetricsDashboard *MetricsDashboard `json:"metricsDashboard,omitempty"`
+	// Example alarms admins can add from the Grid page; added as ordinary alarms
+	ExampleAlarms []map[string]interface{} `json:"exampleAlarms,omitempty" example:"[{\"name\":\"Root Disk Usage\",\"metric\":\"disk\",\"metricKey\":\"disk_used_root\",\"operator\":\"gt\",\"threshold\":\"95\",\"severity\":\"critical\"}]"`
 }
 
 type DetectionsParameters struct {

@@ -2420,3 +2420,24 @@ test('takeClosedStopRequests returns and removes only the runs no longer in flig
   expect(requested).toEqual({ r2: 'Nightly' });
   expect(app.takeClosedStopRequests(requested, ['r2'])).toEqual([]);
 });
+
+test('alarm:states-reset removes the alarm states from the attention data', async () => {
+  app.socket = {};
+  app.subscriptions = [];
+  stubServerSettings({});
+  await app.loadServerSettings();
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm' },
+  ];
+
+  const handlers = app.subscriptions['alarm:states-reset'];
+  expect(handlers).toEqual([app.onAlarmDelete]);
+  handlers[0].call(app, { alarmId: 'alarm-1' });
+
+  expect(app.alarmStates).toEqual([{ alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm' }]);
+  expect(app.updateStatus).toHaveBeenCalled();
+});

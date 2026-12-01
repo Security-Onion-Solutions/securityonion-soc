@@ -133,31 +133,31 @@ func TestExtractMetricValue(t *testing.T) {
 		OsNeedsRestart:  1,
 	}
 
-	val, found := postgresmetrics.ExtractMetricValue(node, "cpu", "")
+	val, found, _ := postgresmetrics.ExtractMetricValue(node, "cpu", "")
 	assert.True(t, found)
 	assert.Equal(t, 75.5, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "memory", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "memory", "")
 	assert.True(t, found)
 	assert.Equal(t, 60.0, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "load", "load5")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "load", "load5")
 	assert.True(t, found)
 	assert.Equal(t, 2.0, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "disk", "disk_used_nsm")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "disk", "disk_used_nsm")
 	assert.True(t, found)
 	assert.Equal(t, 80.0, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "node_status", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "node_status", "")
 	assert.True(t, found)
 	assert.Equal(t, "ok", val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "process_status", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "process_status", "")
 	assert.True(t, found)
 	assert.Equal(t, "fault", val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "os_needs_restart", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "os_needs_restart", "")
 	assert.True(t, found)
 	assert.Equal(t, true, val)
 
@@ -172,47 +172,47 @@ func TestExtractMetricValue(t *testing.T) {
 	node.FailedEvents = 10
 	node.DiskUsedInfluxDbGB = 2.5
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "suri_rules_loaded", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "suri_rules_loaded", "")
 	assert.True(t, found)
 	assert.Equal(t, float64(100), val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "suri_rules_failed", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "suri_rules_failed", "")
 	assert.True(t, found)
 	assert.Equal(t, float64(5), val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "suri_rules_status", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "suri_rules_status", "")
 	assert.True(t, found)
 	assert.Equal(t, "ok", val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "suri_rules_reload_time", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "suri_rules_reload_time", "")
 	assert.True(t, found)
 	assert.Equal(t, "2026-09-28", val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "highstate_age", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "highstate_age", "")
 	assert.True(t, found)
 	assert.Equal(t, float64(300), val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "gmd_enabled", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "gmd_enabled", "")
 	assert.True(t, found)
 	assert.Equal(t, true, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "lks_enabled", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "lks_enabled", "")
 	assert.True(t, found)
 	assert.Equal(t, true, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "fps_enabled", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "fps_enabled", "")
 	assert.True(t, found)
 	assert.Equal(t, true, val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "failed_events", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "failed_events", "")
 	assert.True(t, found)
 	assert.Equal(t, float64(10), val)
 
-	val, found = postgresmetrics.ExtractMetricValue(node, "influxdb_size", "")
+	val, found, _ = postgresmetrics.ExtractMetricValue(node, "influxdb_size", "")
 	assert.True(t, found)
 	assert.Equal(t, 2.5, val)
 
-	_, found = postgresmetrics.ExtractMetricValue(node, "unknown_metric", "")
+	_, found, _ = postgresmetrics.ExtractMetricValue(node, "unknown_metric", "")
 	assert.False(t, found)
 }
 
@@ -321,7 +321,92 @@ func TestNetDropsMetric(t *testing.T) {
 	assert.True(t, found)
 	assert.Equal(t, "pps", info.Units)
 
-	val, found := postgresmetrics.ExtractMetricValue(&model.Node{TrafficMonInDropsPps: 12.5, TrafficMonInMbs: 3}, "net_drops", "traffic_mon_drops")
+	val, found, _ := postgresmetrics.ExtractMetricValue(&model.Node{TrafficMonInDropsPps: 12.5, TrafficMonInMbs: 3}, "net_drops", "traffic_mon_drops")
 	assert.True(t, found)
 	assert.Equal(t, 12.5, val)
+}
+
+func TestExtractMetricValue_ReportedKey(t *testing.T) {
+	node := &model.Node{
+		DiskUsedRootPct:  45,
+		DiskUsedNsmPct:   80,
+		SuriLossPct:      1,
+		ZeekLossPct:      2,
+		Load1m:           1.5,
+		Load5m:           2,
+		Load15m:          2.5,
+		TrafficMonInMbs:  3,
+		TrafficManInMbs:  4,
+		TrafficManOutMbs: 5,
+	}
+
+	tests := []struct {
+		metric      string
+		key         string
+		expectedVal any
+		expectedKey string
+	}{
+		{"cpu", "", 0.0, "cpu_used"},
+		{"cpu", "anything", 0.0, "cpu_used"},
+		{"memory", "", 0.0, "memory_used"},
+		{"swap", "", 0.0, "swap_used"},
+		{"io_wait", "", 0.0, "io_wait"},
+		{"system_uptime", "", 0.0, "system_uptime"},
+		{"elasticsearch_size", "", 0.0, "elasticsearch_size"},
+		{"influxdb_size", "", 0.0, "influxdb_size"},
+		{"redis_queue", "", 0.0, "redis_queue"},
+		{"pcap_retention", "", 0.0, "pcap_retention"},
+		{"capture_loss", "", 0.0, "zeek_capture_loss"},
+		{"net_drops", "", 0.0, "traffic_mon_drops"},
+		{"raid_status", "", "", "raidStatus"},
+		{"eventstore_status", "", "", "eventstoreStatus"},
+		{"os_needs_restart", "", false, "osNeedsRestart"},
+		{"suri_rules_loaded", "", 0.0, "suriRulesLoaded"},
+		{"suri_rules_failed", "", 0.0, "suriRulesFailed"},
+		{"suri_rules_status", "", "", "suriRulesStatus"},
+		{"suri_rules_reload_time", "", "", "suriRulesReloadTime"},
+		{"highstate_age", "", 0.0, "highstateAgeSeconds"},
+		{"lks_enabled", "", false, "lksEnabled"},
+		{"fps_enabled", "", false, "fpsEnabled"},
+		{"disk", "disk_used_root", 45.0, "disk_used_root"},
+		{"disk", "disk_used_nsm", 80.0, "disk_used_nsm"},
+		{"disk", "", 45.0, "disk_used_root"},
+		{"disk", "unknown", 45.0, "disk_used_root"},
+		{"loss", "suricata_loss", 1.0, "suricata_loss"},
+		{"loss", "zeek_loss", 2.0, "zeek_loss"},
+		{"loss", "", 1.0, "suricata_loss"},
+		{"loss", "unknown", 1.0, "suricata_loss"},
+		{"load", "load1", 1.5, "load1"},
+		{"load", "load5", 2.0, "load5"},
+		{"load", "load15", 2.5, "load15"},
+		{"load", "", 1.5, "load1"},
+		{"load", "unknown", 1.5, "load1"},
+		{"net", "traffic_man_in", 4.0, "traffic_man_in"},
+		{"net", "traffic_man_out", 5.0, "traffic_man_out"},
+		{"net", "traffic_mon_in", 3.0, "traffic_mon_in"},
+		{"net", "", 3.0, "traffic_mon_in"},
+		{"net", "unknown", 3.0, "traffic_mon_in"},
+		{"node_status", "", "", ""},
+		{"connection_status", "", "", ""},
+		{"process_status", "", "", ""},
+		{"eps", "consumption_eps", 0.0, ""},
+		{"eps", "production_eps", 0.0, ""},
+		{"failed_events", "", 0.0, ""},
+		{"gmd_enabled", "", false, ""},
+	}
+
+	for _, test := range tests {
+		val, found, key := postgresmetrics.ExtractMetricValue(node, test.metric, test.key)
+		assert.True(t, found, test.metric)
+		assert.Equal(t, test.expectedVal, val, "%s/%s", test.metric, test.key)
+		assert.Equal(t, test.expectedKey, key, "%s/%s", test.metric, test.key)
+	}
+
+	_, found, key := postgresmetrics.ExtractMetricValue(nil, "cpu", "")
+	assert.False(t, found)
+	assert.Empty(t, key)
+
+	_, found, key = postgresmetrics.ExtractMetricValue(node, "unknown_metric", "")
+	assert.False(t, found)
+	assert.Empty(t, key)
 }

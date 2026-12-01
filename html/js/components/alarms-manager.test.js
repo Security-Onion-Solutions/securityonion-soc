@@ -579,3 +579,293 @@ test('alarms-manager template adds required indicator to required field labels',
   expect(tmpl).toContain(':label="i18n.alarmSeverity + \' *\'"');
 });
 
+
+describe('example alarms', () => {
+  const examples = [
+    { name: 'Root Disk Usage', metric: 'disk', metricKey: 'disk_used_root', operator: 'gt', threshold: '95', severity: 'critical' },
+    { name: 'NSM Disk Usage', metric: 'disk', metricKey: 'disk_used_nsm', operator: 'gt', threshold: 95, severity: 'critical' },
+    { name: 'Low PCAP Retention', metric: 'pcap_retention', operator: 'lt', threshold: '1', severity: 'critical' },
+  ];
+  let originalParameters;
+  let originalSelectedGridId;
+
+  beforeEach(() => {
+    originalParameters = comp.$root.parameters;
+    originalSelectedGridId = comp.$root.selectedGridId;
+    comp.$root.parameters = { grid: { exampleAlarms: examples } };
+    comp.alarms = [];
+    comp.alarmsLoaded = true;
+    comp.loadPromise = null;
+    comp.examplesDialog = false;
+    comp.examplesDuplicateDialog = false;
+    comp.examplesSelected = [];
+    comp.examplesFailedNames = [];
+    comp.$emit = jest.fn();
+  });
+
+  afterEach(() => {
+    comp.$root.parameters = originalParameters;
+    comp.$root.selectedGridId = originalSelectedGridId;
+  });
+
+  test('exampleAlarms keeps list order, marks used names and drops invalid names', () => {
+    comp.$root.parameters = { grid: { exampleAlarms: [
+      examples[0],
+      { name: '', metric: 'cpu' },
+      { name: 42, metric: 'cpu' },
+      { name: '   ', metric: 'cpu' },
+      { metric: 'cpu' },
+      null,
+      examples[1],
+    ] } };
+    comp.alarms = [{ id: 'a', name: ' nsm disk usage ' }];
+
+    expect(comp.exampleAlarms).toEqual([
+      { index: 0, alarm: examples[0], used: false },
+      { index: 6, alarm: examples[1], used: true },
+    ]);
+  });
+
+  test('exampleAlarms reads the local grid parameters whichever grid is selected', () => {
+    comp.$root.selectedGridId = 'subgrid-1';
+    expect(comp.exampleAlarms.map(e => e.alarm.name)).toEqual(['Root Disk Usage', 'NSM Disk Usage', 'Low PCAP Retention']);
+
+    comp.$root.selectedGridId = '';
+    expect(comp.exampleAlarms).toHaveLength(3);
+  });
+
+  test('exampleAlarms and hasExampleAlarms are empty when examples are missing', () => {
+    for (const params of [{}, { grid: {} }, { grid: { exampleAlarms: [] } }, { grid: { exampleAlarms: 'bad' } }, null]) {
+      comp.$root.parameters = params;
+      expect(comp.exampleAlarms).toEqual([]);
+      expect(comp.hasExampleAlarms).toBe(false);
+    }
+    comp.$root.parameters = { grid: { exampleAlarms: examples } };
+    expect(comp.hasExampleAlarms).toBe(true);
+  });
+
+  test('isAlarmNameUsed ignores case and surrounding spaces', () => {
+    comp.alarms = [{ id: 'a', name: '  Root Disk Usage ' }, { id: 'b' }];
+    expect(comp.isAlarmNameUsed('root disk usage')).toBe(true);
+    expect(comp.isAlarmNameUsed('  ROOT DISK USAGE  ')).toBe(true);
+    expect(comp.isAlarmNameUsed('NSM Disk Usage')).toBe(false);
+    expect(comp.isAlarmNameUsed(undefined)).toBe(false);
+  });
+
+  test('showAddExamples ticks only unused names', async () => {
+    comp.alarms = [{ id: 'a', name: 'NSM Disk Usage' }];
+    comp.examplesFailedNames = ['old'];
+    await comp.showAddExamples();
+    expect(comp.examplesDialog).toBe(true);
+    expect(comp.examplesSelected).toEqual([0, 2]);
+    expect(comp.examplesFailedNames).toEqual([]);
+  });
+
+  test('showAddExamples waits for an in-flight load', async () => {
+    comp.$root.isLicensed = jest.fn(() => false);
+    let resolveAlarms;
+    comp.$root.papi.get = jest.fn((path) => {
+      if (path === 'alarms') {
+        return new Promise(resolve => { resolveAlarms = resolve; });
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    const load = comp.loadData();
+    expect(comp.alarmsLoaded).toBe(false);
+    const show = comp.showAddExamples();
+    resolveAlarms({ data: [{ id: 'a', name: 'Root Disk Usage' }] });
+    await load;
+    await show;
+
+    expect(comp.loadPromise).toBeNull();
+    expect(comp.examplesDialog).toBe(true);
+    expect(comp.examplesSelected).toEqual([1, 2]);
+  });
+
+  test('a failed alarm load hides the empty state button and blocks showAddExamples', async () => {
+    comp.$root.isLicensed = jest.fn(() => false);
+    comp.$root.showError = jest.fn();
+    comp.$root.papi.get = jest.fn((path) => {
+      if (path === 'alarms') {
+        return Promise.reject(new Error('fail'));
+      }
+      return Promise.resolve({ data: [] });
+    });
+
+    await comp.loadData();
+    expect(comp.alarmsLoaded).toBe(false);
+    await comp.showAddExamples();
+    expect(comp.examplesDialog).toBe(false);
+
+    const fs = require('fs');
+    const path = require('path');
+    const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
+    expect(tmpl).toContain('v-if="$root.isUserAdmin() && hasExampleAlarms && alarmsLoaded"');
+  });
+
+  test('addExamples opens the duplicate dialog when a used name is ticked', () => {
+    comp.alarms = [{ id: 'a', name: 'Root Disk Usage' }];
+    comp.importExamples = jest.fn();
+    comp.examplesSelected = [0, 1];
+    expect(comp.selectedDuplicateNames()).toEqual(['Root Disk Usage']);
+    comp.addExamples();
+    expect(comp.examplesDuplicateDialog).toBe(true);
+    expect(comp.importExamples).not.toHaveBeenCalled();
+
+    comp.examplesDuplicateDialog = false;
+    comp.examplesSelected = [1, 2];
+    expect(comp.selectedDuplicateNames()).toEqual([]);
+    comp.addExamples();
+    expect(comp.examplesDuplicateDialog).toBe(false);
+    expect(comp.importExamples).toHaveBeenCalledTimes(1);
+  });
+
+  test('buildExamplePayload normalizes the example like saveAlarm', () => {
+    const payload = comp.buildExamplePayload({ id: 'x', name: 'Disk', threshold: 95, durationSeconds: '30', metric: 'disk' });
+    expect(payload).toEqual({ name: 'Disk', threshold: '95', durationSeconds: 30, enabled: true, metric: 'disk' });
+
+    expect(comp.buildExamplePayload({ name: 'Disk', threshold: '1', enabled: false }).enabled).toBe(false);
+    expect(comp.buildExamplePayload({ name: 'Disk', threshold: '1', durationSeconds: 'abc' }).durationSeconds).toBe(0);
+  });
+
+  test('exampleDescriptionIds names the condition, severity and exists chip', () => {
+    expect(comp.exampleDescriptionIds({ index: 2, used: false })).toBe('alarms_examples_2_condition alarms_examples_2_severity');
+    expect(comp.exampleDescriptionIds({ index: 0, used: true })).toBe('alarms_examples_0_condition alarms_examples_0_severity alarms_examples_0_exists');
+  });
+
+  test('importExamples posts each selected example without an id, reloads and closes', async () => {
+    comp.$root.parameters = { grid: { exampleAlarms: [{ ...examples[0], id: 'should-drop' }, examples[1], examples[2]] } };
+    comp.$root.startLoading = jest.fn();
+    comp.$root.stopLoading = jest.fn();
+    comp.$root.papi.post = jest.fn().mockResolvedValue({});
+    comp.loadData = jest.fn().mockResolvedValue();
+    comp.examplesDialog = true;
+    comp.examplesSelected = [0, 2];
+
+    await comp.importExamples();
+
+    expect(comp.$root.papi.post).toHaveBeenCalledTimes(2);
+    expect(comp.$root.papi.post.mock.calls[0][0]).toBe('alarms');
+    expect(comp.$root.papi.post.mock.calls[0][1]).not.toHaveProperty('id');
+    expect(comp.$root.papi.post.mock.calls[0][1].name).toBe('Root Disk Usage');
+    expect(comp.$root.papi.post.mock.calls[1][1].name).toBe('Low PCAP Retention');
+    expect(comp.$root.stopLoading).toHaveBeenCalled();
+    expect(comp.loading).toBe(false);
+    expect(comp.examplesDialog).toBe(false);
+    expect(comp.examplesFailedNames).toEqual([]);
+    expect(comp.loadData).toHaveBeenCalled();
+    expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
+  });
+
+  test('importExamples keeps going past a failure and reports it', async () => {
+    comp.$root.startLoading = jest.fn();
+    comp.$root.stopLoading = jest.fn();
+    comp.$root.showError = jest.fn();
+    comp.$root.papi.post = jest.fn()
+      .mockResolvedValueOnce({})
+      .mockRejectedValueOnce(new Error('bad'))
+      .mockResolvedValueOnce({});
+    comp.loadData = jest.fn().mockResolvedValue();
+    comp.examplesDialog = true;
+    comp.examplesDuplicateDialog = true;
+    comp.examplesSelected = [0, 1, 2];
+
+    await comp.importExamples();
+
+    expect(comp.$root.papi.post).toHaveBeenCalledTimes(3);
+    expect(comp.examplesFailedNames).toEqual(['NSM Disk Usage']);
+    expect(comp.examplesSelected).toEqual([1]);
+    expect(comp.examplesDialog).toBe(true);
+    expect(comp.examplesDuplicateDialog).toBe(false);
+    expect(comp.$root.stopLoading).toHaveBeenCalled();
+    expect(comp.loadData).toHaveBeenCalled();
+    expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
+    expect(comp.$root.showError).not.toHaveBeenCalled();
+  });
+
+  test('importExamples stops loading when every post fails and keeps names as text', async () => {
+    const hostile = '<img src=x onerror=alert(1)>';
+    comp.$root.parameters = { grid: { exampleAlarms: [{ name: hostile, metric: 'cpu', operator: 'gt', threshold: '1', severity: 'low' }] } };
+    comp.$root.startLoading = jest.fn();
+    comp.$root.stopLoading = jest.fn();
+    comp.$root.showError = jest.fn();
+    comp.$root.papi.post = jest.fn().mockRejectedValue(new Error('bad'));
+    comp.loadData = jest.fn().mockResolvedValue();
+    comp.examplesSelected = [0];
+
+    await comp.importExamples();
+
+    expect(comp.$root.stopLoading).toHaveBeenCalled();
+    expect(comp.loading).toBe(false);
+    expect(comp.examplesFailedNames).toEqual([hostile]);
+    expect(comp.$root.showError).not.toHaveBeenCalled();
+
+    const fs = require('fs');
+    const path = require('path');
+    const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
+    expect(tmpl).toContain('<li v-for="(name, idx) in examplesFailedNames" :key="idx">{{ name }}</li>');
+    expect(tmpl).not.toContain('v-html');
+  });
+
+  test('onAlarmStatesReset removes the alarm states and keeps the alarm', () => {
+    comp.alarms = [{ id: 'alarm-1' }, { id: 'alarm-2' }];
+    comp.states = [
+      { alarmId: 'alarm-1', nodeId: 'n1' },
+      { alarmId: 'alarm-1', nodeId: 'n2' },
+      { alarmId: 'alarm-2', nodeId: 'n1' },
+    ];
+    comp.onAlarmStatesReset({ alarmId: 'alarm-1' });
+    expect(comp.alarms).toHaveLength(2);
+    expect(comp.states).toEqual([{ alarmId: 'alarm-2', nodeId: 'n1' }]);
+
+    comp.onAlarmStatesReset(null);
+    comp.onAlarmStatesReset({});
+    expect(comp.states).toHaveLength(1);
+  });
+
+  test('created and unmounted subscribe to alarm:states-reset', () => {
+    comp.$root.subscribe = jest.fn();
+    comp.$root.unsubscribe = jest.fn();
+    comp.autoLoad = false;
+    comp.created();
+    expect(comp.$root.subscribe).toHaveBeenCalledWith('alarm:states-reset', comp.onAlarmStatesReset);
+    comp.unmounted();
+    expect(comp.$root.unsubscribe).toHaveBeenCalledWith('alarm:states-reset', comp.onAlarmStatesReset);
+  });
+
+  test('closing the examples dialog emits examples-closed', () => {
+    comp.watch.examplesDialog.call(comp, true);
+    expect(comp.$emit).not.toHaveBeenCalled();
+    comp.watch.examplesDialog.call(comp, false);
+    expect(comp.$emit).toHaveBeenCalledWith('examples-closed');
+  });
+});
+
+test('example alarms dialogs are wired with data-aids and handlers', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
+
+  expect(tmpl).toContain('v-model="examplesDialog"');
+  expect(tmpl).toContain('data-aid="alarms_examples_dialog"');
+  expect(tmpl).toContain('@click="examplesDialog = false" data-aid="alarms_examples_cancel"');
+  expect(tmpl).toContain(':disabled="examplesSelected.length === 0 || loading" @click="addExamples()" data-aid="alarms_examples_add"');
+  expect(tmpl).toContain('v-model="examplesSelected" :value="entry.index"');
+
+  expect(tmpl).toContain('v-model="examplesDuplicateDialog"');
+  expect(tmpl).toContain('data-aid="alarms_examples_duplicate_dialog"');
+  expect(tmpl).toContain('@click="examplesDuplicateDialog = false" data-aid="alarms_examples_duplicate_cancel"');
+  expect(tmpl).toContain(':disabled="loading" @click="importExamples()" data-aid="alarms_examples_duplicate_confirm"');
+  expect(tmpl).toContain('v-for="(name, idx) in selectedDuplicateNames()"');
+});
+
+test('example alarms i18n keys are defined', () => {
+  const en = global.i18n.getLocalizedTranslations('en-US');
+  for (const key of ['alarmNoAlarms', 'alarmExamplesHint', 'alarmAddExamples', 'alarmExamplesDescription',
+    'alarmExamplesExists', 'alarmExamplesDuplicateTitle', 'alarmExamplesDuplicateMessage',
+    'alarmExamplesAddAnyway', 'alarmExamplesFailed', 'gridOptionsExampleAlarmsHint']) {
+    expect(typeof en[key]).toBe('string');
+    expect(en[key].length).toBeGreaterThan(0);
+  }
+});

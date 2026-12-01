@@ -21,6 +21,7 @@ routes.push({ path: '/grid', name: 'grid', component: {
     i18n: this.$root.i18n,
     moment: moment,
     showOptionsDialog: false,
+    examplesOpenedFromOptions: false,
     nodes: [],
     gridFilter: '',
     headers: [
@@ -221,6 +222,31 @@ routes.push({ path: '/grid', name: 'grid', component: {
       if (this.$refs?.alarmsManager && typeof this.$refs.alarmsManager.showAddAlarm === 'function') {
         this.$refs.alarmsManager.showAddAlarm();
       }
+    },
+    showExampleAlarmsButton() {
+      const examples = this.$root?.parameters?.grid?.exampleAlarms;
+      return !!(this.isUserAdmin && this.alarmsEnabled && Array.isArray(examples) && examples.length > 0);
+    },
+    addExampleAlarms() {
+      this.showOptionsDialog = false;
+      this.activeTab = 'alarms';
+      this.examplesOpenedFromOptions = true;
+      const open = (retry) => {
+        if (this.$refs?.alarmsManager && typeof this.$refs.alarmsManager.showAddExamples === 'function') {
+          this.$refs.alarmsManager.showAddExamples();
+        } else if (retry) {
+          this.$nextTick(() => open(false));
+        } else {
+          this.examplesOpenedFromOptions = false;
+          this.$root.log('Unable to open example alarms; the alarms manager is not available');
+        }
+      };
+      this.$nextTick(() => open(true));
+    },
+    onExamplesClosed() {
+      if (!this.examplesOpenedFromOptions) return;
+      this.examplesOpenedFromOptions = false;
+      document.getElementById('gridOptionsHeader')?.focus();
     },
     onAlarmDeleted(alarm) {
       if (alarm?.id && this.$root?.onAlarmDelete) {

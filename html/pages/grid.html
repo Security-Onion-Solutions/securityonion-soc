@@ -9,6 +9,10 @@
 				<span data-aid="grid_options_more_columns_toggle">
 					<v-checkbox id="moreColumns" v-model="moreColumns" :hint="i18n.moreColumnsHelp" persistent-hint :label="i18n.moreColumns" data-aid="grid_more_columns_toggle"></v-checkbox>
 				</span>
+				<div v-if="showExampleAlarmsButton()" class="mt-4" data-aid="grid_options_example_alarms">
+					<v-btn variant="tonal" @click="addExampleAlarms()" data-aid="grid_options_add_example_alarms_button">{{ i18n.alarmAddExamples }}</v-btn>
+					<div class="text-caption text-medium-emphasis mt-1">{{ i18n.gridOptionsExampleAlarmsHint }}</div>
+				</div>
 			</v-card-text>
 			<v-card-actions>
 				<v-spacer></v-spacer>
@@ -520,7 +524,7 @@
 		</v-window-item>
 		<v-window-item value="alarms" v-if="alarmsEnabled" class="rounded-t-0">
 			<v-card variant="flat" class="pa-4 rounded-0">
-				<alarms-manager ref="alarmsManager" @alarm-deleted="onAlarmDeleted" data-aid="grid_alarms_manager"></alarms-manager>
+				<alarms-manager ref="alarmsManager" @alarm-deleted="onAlarmDeleted" @examples-closed="onExamplesClosed" data-aid="grid_alarms_manager"></alarms-manager>
 			</v-card>
 		</v-window-item>
 	</v-window>

@@ -252,3 +252,20 @@ func TestModelParameters_Selector(t *testing.T) {
 	unnamed := &ModelParameters{ID: "qwen/qwen2.5-small", Adapter: "MyOpenAIChatAdapter"}
 	assert.Equal(t, "qwen/qwen2.5-small@MyOpenAIChatAdapter", unnamed.Selector())
 }
+
+func TestGridParametersExampleAlarms(t *testing.T) {
+	data := `{"maxUploadSize": 10, "exampleAlarms": [
+		{"name": "Root Disk Usage", "metric": "disk", "metricKey": "disk_used_root", "operator": "gt", "threshold": "95", "severity": "critical"},
+		{"name": "Low PCAP Retention", "metric": "pcap_retention", "operator": "lt", "threshold": 1, "enabled": true}
+	]}`
+
+	var params GridParameters
+	err := json.Unmarshal([]byte(data), &params)
+	assert.NoError(t, err)
+	assert.Len(t, params.ExampleAlarms, 2)
+	assert.Equal(t, "Root Disk Usage", params.ExampleAlarms[0]["name"])
+	assert.Equal(t, "95", params.ExampleAlarms[0]["threshold"])
+	assert.Equal(t, "Low PCAP Retention", params.ExampleAlarms[1]["name"])
+	assert.Equal(t, float64(1), params.ExampleAlarms[1]["threshold"])
+	assert.Equal(t, true, params.ExampleAlarms[1]["enabled"])
+}

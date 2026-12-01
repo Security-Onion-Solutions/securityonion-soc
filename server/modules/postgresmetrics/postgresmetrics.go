@@ -28,6 +28,8 @@ type PostgresMetrics struct {
 
 	lastUpdate time.Time
 
+	reported map[string]map[string]bool
+
 	// Cached node-specific statuses/metrics
 	raidStatus           map[string]int
 	processStatus        map[string]int
@@ -80,6 +82,7 @@ func NewPostgresMetrics(srv *server.Server) *PostgresMetrics {
 	return &PostgresMetrics{
 		server:               srv,
 		dbStore:              store,
+		reported:             make(map[string]map[string]bool),
 		raidStatus:           make(map[string]int),
 		processStatus:        make(map[string]int),
 		processJson:          make(map[string]string),
@@ -163,12 +166,20 @@ func (pm *PostgresMetrics) UpdateNodeMetrics(ctx context.Context, node *model.No
 	node.ProcessStatus = pm.getProcessStatus(host)
 	node.ProcessJson = pm.getProcessJson(host)
 	node.EventstoreStatus = pm.getEventstoreStatus(host)
+	if _, exists := pm.raidStatus[host]; exists {
+		pm.recordReported(host, metricKeyRaidStatus)
+	}
+	if _, exists := pm.eventstoreStatus[host]; exists {
+		pm.recordReported(host, metricKeyEventstoreStatus)
+	}
 
 	if val, exists := pm.osNeedsRestart[host]; exists {
 		node.OsNeedsRestart = val
+		pm.recordReported(host, metricKeyOsNeedsRestart)
 	}
 	if val, exists := pm.osUptime[host]; exists {
 		node.OsUptimeSeconds = val
+		pm.recordReported(host, metricKeySystemUptime)
 	}
 
 	if val, exists := pm.diskTotalRootGB[host]; exists {
@@ -176,100 +187,133 @@ func (pm *PostgresMetrics) UpdateNodeMetrics(ctx context.Context, node *model.No
 	}
 	if val, exists := pm.diskUsedRootPct[host]; exists {
 		node.DiskUsedRootPct = val
+		pm.recordReported(host, metricKeyDiskUsedRoot)
 	}
 	if val, exists := pm.diskTotalNsmGB[host]; exists {
 		node.DiskTotalNsmGB = val
 	}
 	if val, exists := pm.diskUsedNsmPct[host]; exists {
 		node.DiskUsedNsmPct = val
+		pm.recordReported(host, metricKeyDiskUsedNsm)
 	}
 
 	if val, exists := pm.cpuIdlePct[host]; exists {
 		node.CpuUsedPct = 100.0 - val
+		pm.recordReported(host, metricKeyCpuUsed)
 	}
 	if val, exists := pm.memoryTotalGB[host]; exists {
 		node.MemoryTotalGB = val
 	}
 	if val, exists := pm.memoryUsedPct[host]; exists {
 		node.MemoryUsedPct = val
+		pm.recordReported(host, metricKeyMemoryUsed)
 	}
 	if val, exists := pm.swapTotalGB[host]; exists {
 		node.SwapTotalGB = val
 	}
 	if val, exists := pm.swapUsedPct[host]; exists {
 		node.SwapUsedPct = val
+		pm.recordReported(host, metricKeySwapUsed)
 	}
 
 	if val, exists := pm.pcapDays[host]; exists {
 		node.PcapDays = val
+		pm.recordReported(host, metricKeyPcapRetention)
 	}
 	if val, exists := pm.suriLossPct[host]; exists {
 		node.SuriLossPct = val
+		pm.recordReported(host, metricKeySuricataLoss)
 	}
 	if val, exists := pm.zeekLossPct[host]; exists {
 		node.ZeekLossPct = val
+		pm.recordReported(host, metricKeyZeekLoss)
 	}
 	if val, exists := pm.captureLossPct[host]; exists {
 		node.CaptureLossPct = val
+		pm.recordReported(host, metricKeyZeekCaptureLoss)
 	}
 
 	if val, exists := pm.suriRulesLoaded[host]; exists {
 		node.SuriRulesLoaded = val
+		pm.recordReported(host, metricKeySuriRulesLoaded)
 	}
 	if val, exists := pm.suriRulesFailed[host]; exists {
 		node.SuriRulesFailed = val
+		pm.recordReported(host, metricKeySuriRulesFailed)
 	}
 	if val, exists := pm.suriRulesReloadTime[host]; exists {
 		node.SuriRulesReloadTime = val
+		pm.recordReported(host, metricKeySuriRulesReloadTime)
 	}
 	if val, exists := pm.suriRulesStatus[host]; exists {
 		node.SuriRulesStatus = val
+		pm.recordReported(host, metricKeySuriRulesStatus)
 	}
 
 	if val, exists := pm.redisQueueSize[host]; exists {
 		node.RedisQueueSize = val
+		pm.recordReported(host, metricKeyRedisQueue)
 	}
 	if val, exists := pm.diskUsedElasticGB[host]; exists {
 		node.DiskUsedElasticGB = val
+		pm.recordReported(host, metricKeyElasticsearchSize)
 	}
 	if val, exists := pm.diskUsedInfluxDbGB[host]; exists {
 		node.DiskUsedInfluxDbGB = val
+		pm.recordReported(host, metricKeyInfluxdbSize)
 	}
 	if val, exists := pm.highstateAgeSeconds[host]; exists {
 		node.HighstateAgeSeconds = val
+		pm.recordReported(host, metricKeyHighstateAge)
 	}
 
 	if val, exists := pm.fpsEnabled[host]; exists {
 		node.FpsEnabled = val
+		pm.recordReported(host, metricKeyFpsEnabled)
 	}
 	if val, exists := pm.lksEnabled[host]; exists {
 		node.LksEnabled = val
+		pm.recordReported(host, metricKeyLksEnabled)
 	}
 
+	// fetch_network_rates.go records 0 monitor traffic for hosts without a monitor interface,
+	// so presence in these maps doesn't mean the node reports monitor traffic.
 	if val, exists := pm.trafficMonInMbs[host]; exists {
 		node.TrafficMonInMbs = val
+		if node.HasMonitorInterface() {
+			pm.recordReported(host, metricKeyTrafficMonIn)
+		}
 	}
 	if val, exists := pm.trafficMonInDropsPps[host]; exists {
 		node.TrafficMonInDropsPps = val
+		if node.HasMonitorInterface() {
+			pm.recordReported(host, metricKeyTrafficMonDrops)
+		}
 	}
 	if val, exists := pm.trafficManInMbs[host]; exists {
 		node.TrafficManInMbs = val
+		pm.recordReported(host, metricKeyTrafficManIn)
 	}
 	if val, exists := pm.trafficManOutMbs[host]; exists {
 		node.TrafficManOutMbs = val
+		pm.recordReported(host, metricKeyTrafficManOut)
 	}
 
 	if val, exists := pm.load1m[host]; exists {
 		node.Load1m = val
+		pm.recordReported(host, metricKeyLoad1)
 	}
 	if val, exists := pm.load5m[host]; exists {
 		node.Load5m = val
+		pm.recordReported(host, metricKeyLoad5)
 	}
 	if val, exists := pm.load15m[host]; exists {
 		node.Load15m = val
+		pm.recordReported(host, metricKeyLoad15)
 	}
 	if val, exists := pm.ioWaitPct[host]; exists {
 		node.IoWaitPct = val
+		pm.recordReported(host, metricKeyIoWait)
 	}
 
 	licensing.ValidateFeature(licensing.FEAT_FPS, node.FpsEnabled == 1)
@@ -281,6 +325,24 @@ func (pm *PostgresMetrics) UpdateNodeMetrics(ctx context.Context, node *model.No
 	status := node.UpdateOverallStatus(enhancedStatusEnabled)
 
 	return status
+}
+
+// recordReported must be called with cacheLock held.
+func (pm *PostgresMetrics) recordReported(host, key string) {
+	keys, exists := pm.reported[host]
+	if !exists {
+		keys = make(map[string]bool)
+		pm.reported[host] = keys
+	}
+	keys[key] = true
+}
+
+// HasReported returns true once UpdateNodeMetrics has copied the value for the metric key
+// onto the host's node from Telegraf data since SOC started.
+func (pm *PostgresMetrics) HasReported(host, key string) bool {
+	pm.cacheLock.Lock()
+	defer pm.cacheLock.Unlock()
+	return pm.reported[host][key]
 }
 
 func (pm *PostgresMetrics) updateCache(ctx context.Context) {

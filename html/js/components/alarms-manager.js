@@ -15,7 +15,7 @@ components.push({
         default: true,
       },
     },
-    emits: ['alarms-loaded', 'alarm-saved', 'alarm-deleted'],
+    emits: ['alarms-loaded', 'alarm-saved', 'alarm-deleted', 'examples-closed'],
     data() {
       return {
         i18n: this.$root?.i18n || {},
@@ -46,6 +46,12 @@ components.push({
         alarmDialog: false,
         deleteAlarmDialog: false,
         alarmToDelete: null,
+        alarmsLoaded: false,
+        loadPromise: null,
+        examplesDialog: false,
+        examplesSelected: [],
+        examplesDuplicateDialog: false,
+        examplesFailedNames: [],
         form: {
           isEdit: false,
           valid: false,
@@ -171,11 +177,34 @@ components.push({
           value: d.id,
         }));
       },
+      exampleAlarms() {
+        const examples = this.$root?.parameters?.grid?.exampleAlarms;
+        if (!Array.isArray(examples)) {
+          return [];
+        }
+        const entries = [];
+        examples.forEach((alarm, index) => {
+          if (alarm && typeof alarm.name === 'string' && alarm.name.trim()) {
+            entries.push({ index, alarm, used: this.isAlarmNameUsed(alarm.name) });
+          }
+        });
+        return entries;
+      },
+      hasExampleAlarms() {
+        return this.exampleAlarms.length > 0;
+      },
       userOptions() {
         return (this.users || []).map(u => ({
           title: u.email || u.name || u.id,
           value: u.id,
         }));
+      },
+    },
+    watch: {
+      examplesDialog(val) {
+        if (!val && typeof this.$emit === 'function') {
+          this.$emit('examples-closed');
+        }
       },
     },
     created() {
@@ -185,12 +214,14 @@ components.push({
       if (this.$root?.subscribe) {
         this.$root.subscribe('alarm:state', this.onAlarmStateUpdate);
         this.$root.subscribe('alarm:delete', this.onAlarmDelete);
+        this.$root.subscribe('alarm:states-reset', this.onAlarmStatesReset);
       }
     },
     unmounted() {
       if (this.$root?.unsubscribe) {
         this.$root.unsubscribe('alarm:state', this.onAlarmStateUpdate);
         this.$root.unsubscribe('alarm:delete', this.onAlarmDelete);
+        this.$root.unsubscribe('alarm:states-reset', this.onAlarmStatesReset);
       }
     },
     methods: {
@@ -214,31 +245,45 @@ components.push({
           this.states = this.states.filter(s => s.alarmId !== alarmId);
         }
       },
-      async loadData() {
-        this.$root?.startLoading?.();
-        this.loading = true;
-        this.alarms = [];
-        this.states = [];
-        try {
-          const promises = [
-            this.getAlarms(),
-            this.getMetrics(),
-            this.getStates(),
-            this.getNodes(),
-          ];
-          if (this.$root.isLicensed(this.$root.FEAT_NTF)) {
-            promises.push(this.getDestinations(), this.getUsers());
+      onAlarmStatesReset(payload) {
+        const alarmId = payload?.alarmId;
+        if (!alarmId || !Array.isArray(this.states)) return;
+        this.states = this.states.filter(s => s.alarmId !== alarmId);
+      },
+      loadData() {
+        const promise = (async () => {
+          this.$root?.startLoading?.();
+          this.loading = true;
+          this.alarmsLoaded = false;
+          this.alarms = [];
+          this.states = [];
+          try {
+            const promises = [
+              this.getAlarms(),
+              this.getMetrics(),
+              this.getStates(),
+              this.getNodes(),
+            ];
+            if (this.$root.isLicensed(this.$root.FEAT_NTF)) {
+              promises.push(this.getDestinations(), this.getUsers());
+            }
+            await Promise.all(promises);
+          } finally {
+            this.loading = false;
+            this.$root?.stopLoading?.();
+            if (this.loadPromise === promise) {
+              this.loadPromise = null;
+            }
           }
-          await Promise.all(promises);
-        } finally {
-          this.loading = false;
-          this.$root?.stopLoading?.();
-        }
+        })();
+        this.loadPromise = promise;
+        return promise;
       },
       async getAlarms() {
         try {
           const res = await this.$root.papi.get('alarms');
           this.alarms = res && res.data ? res.data : (res || []);
+          this.alarmsLoaded = true;
           if (typeof this.$emit === 'function') {
             this.$emit('alarms-loaded', this.alarms);
           }
@@ -434,6 +479,74 @@ components.push({
           if (this.$root?.showError) {
             this.$root.showError(error);
           }
+        }
+      },
+      isAlarmNameUsed(name) {
+        const target = String(name ?? '').trim().toLowerCase();
+        return (this.alarms || []).some(a => typeof a?.name === 'string' && a.name.trim().toLowerCase() === target);
+      },
+      async showAddExamples() {
+        if (this.loadPromise) {
+          await this.loadPromise;
+        }
+        if (!this.alarmsLoaded) return;
+        this.examplesFailedNames = [];
+        this.examplesSelected = this.exampleAlarms.filter(e => !e.used).map(e => e.index);
+        this.examplesDialog = true;
+      },
+      selectedDuplicateNames() {
+        return this.exampleAlarms
+          .filter(e => e.used && this.examplesSelected.includes(e.index))
+          .map(e => e.alarm.name);
+      },
+      exampleDescriptionIds(entry) {
+        const prefix = `alarms_examples_${entry.index}`;
+        const ids = [`${prefix}_condition`, `${prefix}_severity`];
+        if (entry.used) {
+          ids.push(`${prefix}_exists`);
+        }
+        return ids.join(' ');
+      },
+      addExamples() {
+        if (this.selectedDuplicateNames().length > 0) {
+          this.examplesDuplicateDialog = true;
+          return;
+        }
+        this.importExamples();
+      },
+      buildExamplePayload(example) {
+        const { id, ...payload } = example;
+        payload.threshold = String(payload.threshold);
+        payload.durationSeconds = Number(payload.durationSeconds) || 0;
+        payload.enabled = payload.enabled !== false;
+        return payload;
+      },
+      async importExamples() {
+        const selected = this.exampleAlarms.filter(e => this.examplesSelected.includes(e.index));
+        const failed = [];
+        this.$root?.startLoading?.();
+        this.loading = true;
+        try {
+          for (const entry of selected) {
+            try {
+              await this.$root.papi.post('alarms', this.buildExamplePayload(entry.alarm));
+            } catch (error) {
+              failed.push(entry);
+            }
+          }
+        } finally {
+          this.loading = false;
+          this.$root?.stopLoading?.();
+        }
+        this.examplesFailedNames = failed.map(e => e.alarm.name);
+        this.examplesSelected = failed.map(e => e.index);
+        this.examplesDuplicateDialog = false;
+        if (failed.length === 0) {
+          this.examplesDialog = false;
+        }
+        await this.loadData();
+        if (typeof this.$emit === 'function') {
+          this.$emit('alarm-saved');
         }
       },
       showDeleteAlarm(item) {

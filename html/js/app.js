@@ -749,6 +749,7 @@ $(document).ready(function () {
                   this.subscribe('notification', this.handleIncomingNotification);
                   this.subscribe('alarm:state', this.onAlarmStateUpdate);
                   this.subscribe('alarm:delete', this.onAlarmDelete);
+                  this.subscribe('alarm:states-reset', this.onAlarmDelete);
                   this.subscribe('import', (url) => {
                     if (url === 'no-changes') {
                       this.showInfo(this.i18n.gridMemberImportNoChanges);
