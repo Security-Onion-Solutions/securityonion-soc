@@ -580,8 +580,8 @@ test('alarms-manager template adds required indicator to required field labels',
 });
 
 
-describe('example alarms', () => {
-  const examples = [
+describe('recommended alarms', () => {
+  const recommended = [
     { name: 'Root Disk Usage', metric: 'disk', metricKey: 'disk_used_root', operator: 'gt', threshold: '95', severity: 'critical' },
     { name: 'NSM Disk Usage', metric: 'disk', metricKey: 'disk_used_nsm', operator: 'gt', threshold: 95, severity: 'critical' },
     { name: 'Low PCAP Retention', metric: 'pcap_retention', operator: 'lt', threshold: '1', severity: 'critical' },
@@ -598,16 +598,16 @@ describe('example alarms', () => {
   beforeEach(() => {
     originalParameters = comp.$root.parameters;
     originalSelectedGridId = comp.$root.selectedGridId;
-    comp.$root.parameters = { grid: { exampleAlarms: examples } };
+    comp.$root.parameters = { grid: { recommendedAlarms: recommended } };
     comp.$root.log = jest.fn();
     comp.alarms = [];
     comp.alarmsLoaded = true;
     comp.loadPromise = null;
-    comp.examplesDialog = false;
-    comp.examplesDuplicateDialog = false;
-    comp.examplesSelected = [];
-    comp.examplesFailedNames = [];
-    comp.examplesReturnFocus = null;
+    comp.recommendedDialog = false;
+    comp.recommendedDuplicateDialog = false;
+    comp.recommendedSelected = [];
+    comp.recommendedFailedNames = [];
+    comp.recommendedReturnFocus = null;
     comp.$el = undefined;
     comp.$emit = jest.fn();
   });
@@ -619,40 +619,40 @@ describe('example alarms', () => {
     comp.$el = undefined;
   });
 
-  test('exampleAlarms keeps list order, marks used names and drops invalid names', () => {
-    comp.$root.parameters = { grid: { exampleAlarms: [
-      examples[0],
+  test('recommendedAlarms keeps list order, marks used names and drops invalid names', () => {
+    comp.$root.parameters = { grid: { recommendedAlarms: [
+      recommended[0],
       { name: '', metric: 'cpu' },
       { name: 42, metric: 'cpu' },
       { name: '   ', metric: 'cpu' },
       { metric: 'cpu' },
       null,
-      examples[1],
+      recommended[1],
     ] } };
     comp.alarms = [{ id: 'a', name: ' nsm disk usage ' }];
 
-    expect(comp.exampleAlarms).toEqual([
-      { index: 0, alarm: examples[0], used: false },
-      { index: 6, alarm: examples[1], used: true },
+    expect(comp.recommendedAlarms).toEqual([
+      { index: 0, alarm: recommended[0], used: false },
+      { index: 6, alarm: recommended[1], used: true },
     ]);
   });
 
-  test('exampleAlarms reads the local grid parameters whichever grid is selected', () => {
+  test('recommendedAlarms reads the local grid parameters whichever grid is selected', () => {
     comp.$root.selectedGridId = 'subgrid-1';
-    expect(comp.exampleAlarms.map(e => e.alarm.name)).toEqual(['Root Disk Usage', 'NSM Disk Usage', 'Low PCAP Retention']);
+    expect(comp.recommendedAlarms.map(e => e.alarm.name)).toEqual(['Root Disk Usage', 'NSM Disk Usage', 'Low PCAP Retention']);
 
     comp.$root.selectedGridId = '';
-    expect(comp.exampleAlarms).toHaveLength(3);
+    expect(comp.recommendedAlarms).toHaveLength(3);
   });
 
-  test('exampleAlarms and hasExampleAlarms are empty when examples are missing', () => {
-    for (const params of [{}, { grid: {} }, { grid: { exampleAlarms: [] } }, { grid: { exampleAlarms: 'bad' } }, null]) {
+  test('recommendedAlarms and hasRecommendedAlarms are empty when recommended alarms are missing', () => {
+    for (const params of [{}, { grid: {} }, { grid: { recommendedAlarms: [] } }, { grid: { recommendedAlarms: 'bad' } }, null]) {
       comp.$root.parameters = params;
-      expect(comp.exampleAlarms).toEqual([]);
-      expect(comp.hasExampleAlarms).toBe(false);
+      expect(comp.recommendedAlarms).toEqual([]);
+      expect(comp.hasRecommendedAlarms).toBe(false);
     }
-    comp.$root.parameters = { grid: { exampleAlarms: examples } };
-    expect(comp.hasExampleAlarms).toBe(true);
+    comp.$root.parameters = { grid: { recommendedAlarms: recommended } };
+    expect(comp.hasRecommendedAlarms).toBe(true);
   });
 
   test('isAlarmNameUsed ignores case and surrounding spaces', () => {
@@ -663,16 +663,16 @@ describe('example alarms', () => {
     expect(comp.isAlarmNameUsed(undefined)).toBe(false);
   });
 
-  test('showAddExamples ticks only unused names', async () => {
+  test('showAddRecommended ticks only unused names', async () => {
     comp.alarms = [{ id: 'a', name: 'NSM Disk Usage' }];
-    comp.examplesFailedNames = ['old'];
-    await comp.showAddExamples();
-    expect(comp.examplesDialog).toBe(true);
-    expect(comp.examplesSelected).toEqual([0, 2]);
-    expect(comp.examplesFailedNames).toEqual([]);
+    comp.recommendedFailedNames = ['old'];
+    await comp.showAddRecommended();
+    expect(comp.recommendedDialog).toBe(true);
+    expect(comp.recommendedSelected).toEqual([0, 2]);
+    expect(comp.recommendedFailedNames).toEqual([]);
   });
 
-  test('showAddExamples waits for an in-flight load', async () => {
+  test('showAddRecommended waits for an in-flight load', async () => {
     comp.$root.isLicensed = jest.fn(() => false);
     let resolveAlarms;
     comp.$root.papi.get = jest.fn((path) => {
@@ -684,17 +684,17 @@ describe('example alarms', () => {
 
     const load = comp.loadData();
     expect(comp.alarmsLoaded).toBe(false);
-    const show = comp.showAddExamples();
+    const show = comp.showAddRecommended();
     resolveAlarms({ data: [{ id: 'a', name: 'Root Disk Usage' }] });
     await load;
     await show;
 
     expect(comp.loadPromise).toBeNull();
-    expect(comp.examplesDialog).toBe(true);
-    expect(comp.examplesSelected).toEqual([1, 2]);
+    expect(comp.recommendedDialog).toBe(true);
+    expect(comp.recommendedSelected).toEqual([1, 2]);
   });
 
-  test('a failed alarm load hides the empty state button and blocks showAddExamples', async () => {
+  test('a failed alarm load hides the empty state button and blocks showAddRecommended', async () => {
     comp.$root.isLicensed = jest.fn(() => false);
     comp.$root.showError = jest.fn();
     comp.$root.papi.get = jest.fn((path) => {
@@ -706,55 +706,55 @@ describe('example alarms', () => {
 
     await comp.loadData();
     expect(comp.alarmsLoaded).toBe(false);
-    await comp.showAddExamples();
-    expect(comp.examplesDialog).toBe(false);
+    await comp.showAddRecommended();
+    expect(comp.recommendedDialog).toBe(false);
 
     const fs = require('fs');
     const path = require('path');
     const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
-    expect(tmpl).toContain('v-if="$root.isUserAdmin() && hasExampleAlarms && alarmsLoaded"');
+    expect(tmpl).toContain('v-if="$root.isUserAdmin() && hasRecommendedAlarms && alarmsLoaded"');
   });
 
-  test('addExamples opens the duplicate dialog when a used name is ticked', () => {
+  test('addRecommended opens the duplicate dialog when a used name is ticked', () => {
     comp.alarms = [{ id: 'a', name: 'Root Disk Usage' }];
-    comp.importExamples = jest.fn();
-    comp.examplesSelected = [0, 1];
+    comp.importRecommended = jest.fn();
+    comp.recommendedSelected = [0, 1];
     expect(comp.selectedDuplicateNames()).toEqual(['Root Disk Usage']);
-    comp.addExamples();
-    expect(comp.examplesDuplicateDialog).toBe(true);
-    expect(comp.importExamples).not.toHaveBeenCalled();
+    comp.addRecommended();
+    expect(comp.recommendedDuplicateDialog).toBe(true);
+    expect(comp.importRecommended).not.toHaveBeenCalled();
 
-    comp.examplesDuplicateDialog = false;
-    comp.examplesSelected = [1, 2];
+    comp.recommendedDuplicateDialog = false;
+    comp.recommendedSelected = [1, 2];
     expect(comp.selectedDuplicateNames()).toEqual([]);
-    comp.addExamples();
-    expect(comp.examplesDuplicateDialog).toBe(false);
-    expect(comp.importExamples).toHaveBeenCalledTimes(1);
+    comp.addRecommended();
+    expect(comp.recommendedDuplicateDialog).toBe(false);
+    expect(comp.importRecommended).toHaveBeenCalledTimes(1);
   });
 
-  test('buildExamplePayload normalizes the example like saveAlarm', () => {
-    const payload = comp.buildExamplePayload({ id: 'x', name: 'Disk', threshold: 95, durationSeconds: '30', metric: 'disk' });
+  test('buildRecommendedPayload normalizes the recommended alarm like saveAlarm', () => {
+    const payload = comp.buildRecommendedPayload({ id: 'x', name: 'Disk', threshold: 95, durationSeconds: '30', metric: 'disk' });
     expect(payload).toEqual({ name: 'Disk', threshold: '95', durationSeconds: 30, enabled: true, metric: 'disk' });
 
-    expect(comp.buildExamplePayload({ name: 'Disk', threshold: '1', enabled: false }).enabled).toBe(false);
-    expect(comp.buildExamplePayload({ name: 'Disk', threshold: '1', durationSeconds: 'abc' }).durationSeconds).toBe(0);
+    expect(comp.buildRecommendedPayload({ name: 'Disk', threshold: '1', enabled: false }).enabled).toBe(false);
+    expect(comp.buildRecommendedPayload({ name: 'Disk', threshold: '1', durationSeconds: 'abc' }).durationSeconds).toBe(0);
   });
 
-  test('exampleDescriptionIds names the condition, severity and exists chip', () => {
-    expect(comp.exampleDescriptionIds({ index: 2, used: false })).toBe('alarms_examples_2_condition alarms_examples_2_severity');
-    expect(comp.exampleDescriptionIds({ index: 0, used: true })).toBe('alarms_examples_0_condition alarms_examples_0_severity alarms_examples_0_exists');
+  test('recommendedDescriptionIds names the condition, severity and exists chip', () => {
+    expect(comp.recommendedDescriptionIds({ index: 2, used: false })).toBe('alarms_recommended_2_condition alarms_recommended_2_severity');
+    expect(comp.recommendedDescriptionIds({ index: 0, used: true })).toBe('alarms_recommended_0_condition alarms_recommended_0_severity alarms_recommended_0_exists');
   });
 
-  test('importExamples posts each selected example without an id, reloads and closes', async () => {
-    comp.$root.parameters = { grid: { exampleAlarms: [{ ...examples[0], id: 'should-drop' }, examples[1], examples[2]] } };
+  test('importRecommended posts each selected recommended alarm without an id, reloads and closes', async () => {
+    comp.$root.parameters = { grid: { recommendedAlarms: [{ ...recommended[0], id: 'should-drop' }, recommended[1], recommended[2]] } };
     comp.$root.startLoading = jest.fn();
     comp.$root.stopLoading = jest.fn();
     comp.$root.papi.post = jest.fn().mockResolvedValue({});
     comp.loadData = jest.fn().mockResolvedValue();
-    comp.examplesDialog = true;
-    comp.examplesSelected = [0, 2];
+    comp.recommendedDialog = true;
+    comp.recommendedSelected = [0, 2];
 
-    await comp.importExamples();
+    await comp.importRecommended();
 
     expect(comp.$root.papi.post).toHaveBeenCalledTimes(2);
     expect(comp.$root.papi.post.mock.calls[0][0]).toBe('alarms');
@@ -763,14 +763,14 @@ describe('example alarms', () => {
     expect(comp.$root.papi.post.mock.calls[1][1].name).toBe('Low PCAP Retention');
     expect(comp.$root.stopLoading).toHaveBeenCalled();
     expect(comp.loading).toBe(false);
-    expect(comp.examplesDialog).toBe(false);
-    expect(comp.examplesFailedNames).toEqual([]);
+    expect(comp.recommendedDialog).toBe(false);
+    expect(comp.recommendedFailedNames).toEqual([]);
     expect(comp.loadData).toHaveBeenCalled();
     expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
     expect(comp.$root.log).not.toHaveBeenCalled();
   });
 
-  test('importExamples keeps going past a failure and reports it', async () => {
+  test('importRecommended keeps going past a failure and reports it', async () => {
     comp.$root.startLoading = jest.fn();
     comp.$root.stopLoading = jest.fn();
     comp.$root.showError = jest.fn();
@@ -779,46 +779,46 @@ describe('example alarms', () => {
       .mockRejectedValueOnce(new Error('bad'))
       .mockResolvedValueOnce({});
     comp.loadData = jest.fn().mockResolvedValue();
-    comp.examplesDialog = true;
-    comp.examplesDuplicateDialog = true;
-    comp.examplesSelected = [0, 1, 2];
+    comp.recommendedDialog = true;
+    comp.recommendedDuplicateDialog = true;
+    comp.recommendedSelected = [0, 1, 2];
 
-    await comp.importExamples();
+    await comp.importRecommended();
 
     expect(comp.$root.papi.post).toHaveBeenCalledTimes(3);
-    expect(comp.examplesFailedNames).toEqual(['NSM Disk Usage']);
-    expect(comp.examplesSelected).toEqual([1]);
-    expect(comp.examplesDialog).toBe(true);
-    expect(comp.examplesDuplicateDialog).toBe(false);
+    expect(comp.recommendedFailedNames).toEqual(['NSM Disk Usage']);
+    expect(comp.recommendedSelected).toEqual([1]);
+    expect(comp.recommendedDialog).toBe(true);
+    expect(comp.recommendedDuplicateDialog).toBe(false);
     expect(comp.$root.stopLoading).toHaveBeenCalled();
     expect(comp.loadData).toHaveBeenCalled();
     expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
     expect(comp.$root.showError).not.toHaveBeenCalled();
     expect(comp.$root.log).toHaveBeenCalledTimes(1);
-    expect(comp.$root.log).toHaveBeenCalledWith('Failed to add example alarm: Error: bad');
+    expect(comp.$root.log).toHaveBeenCalledWith('Failed to add recommended alarm: Error: bad');
   });
 
-  test('importExamples stops loading when every post fails and keeps names as text', async () => {
+  test('importRecommended stops loading when every post fails and keeps names as text', async () => {
     const hostile = '<img src=x onerror=alert(1)>';
-    comp.$root.parameters = { grid: { exampleAlarms: [{ name: hostile, metric: 'cpu', operator: 'gt', threshold: '1', severity: 'low' }] } };
+    comp.$root.parameters = { grid: { recommendedAlarms: [{ name: hostile, metric: 'cpu', operator: 'gt', threshold: '1', severity: 'low' }] } };
     comp.$root.startLoading = jest.fn();
     comp.$root.stopLoading = jest.fn();
     comp.$root.showError = jest.fn();
     comp.$root.papi.post = jest.fn().mockRejectedValue(new Error('bad'));
     comp.loadData = jest.fn().mockResolvedValue();
-    comp.examplesSelected = [0];
+    comp.recommendedSelected = [0];
 
-    await comp.importExamples();
+    await comp.importRecommended();
 
     expect(comp.$root.stopLoading).toHaveBeenCalled();
     expect(comp.loading).toBe(false);
-    expect(comp.examplesFailedNames).toEqual([hostile]);
+    expect(comp.recommendedFailedNames).toEqual([hostile]);
     expect(comp.$root.showError).not.toHaveBeenCalled();
 
     const fs = require('fs');
     const path = require('path');
     const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
-    expect(tmpl).toContain('<li v-for="(name, idx) in examplesFailedNames" :key="idx">{{ name }}</li>');
+    expect(tmpl).toContain('<li v-for="(name, idx) in recommendedFailedNames" :key="idx">{{ name }}</li>');
     expect(tmpl).not.toContain('v-html');
   });
 
@@ -848,80 +848,79 @@ describe('example alarms', () => {
     expect(comp.$root.unsubscribe).toHaveBeenCalledWith('alarm:states-reset', comp.onAlarmStatesReset);
   });
 
-  test('examples dialog no longer emits examples-closed', () => {
-    expect(comp.emits).not.toContain('examples-closed');
-    comp.watch.examplesDialog.call(comp, true);
-    comp.watch.examplesDialog.call(comp, false);
+  test('recommendedDialog watcher does not emit', () => {
+    comp.watch.recommendedDialog.call(comp, true);
+    comp.watch.recommendedDialog.call(comp, false);
     expect(comp.$emit).not.toHaveBeenCalled();
   });
 
-  test('showAddExamples records the focused opener and restore returns focus to it', async () => {
+  test('showAddRecommended records the focused opener and restore returns focus to it', async () => {
     const opener = mount(document.createElement('button'));
     opener.focus();
     expect(document.activeElement).toBe(opener);
 
-    await comp.showAddExamples();
-    expect(comp.examplesReturnFocus).toBe(opener);
-    expect(comp.examplesDialog).toBe(true);
+    await comp.showAddRecommended();
+    expect(comp.recommendedReturnFocus).toBe(opener);
+    expect(comp.recommendedDialog).toBe(true);
 
     mount(document.createElement('button')).focus();
     expect(document.activeElement).not.toBe(opener);
 
-    comp.watch.examplesDialog.call(comp, false);
+    comp.watch.recommendedDialog.call(comp, false);
 
     expect(document.activeElement).toBe(opener);
-    expect(comp.examplesReturnFocus).toBeNull();
+    expect(comp.recommendedReturnFocus).toBeNull();
   });
 
-  test('showAddExamples returns to the explicit Options button, not the active element', async () => {
+  test('showAddRecommended returns to the explicit Options button, not the active element', async () => {
     const optionsButton = mount(document.createElement('button'));
     mount(document.createElement('button')).focus();
 
-    await comp.showAddExamples(optionsButton);
-    expect(comp.examplesReturnFocus).toBe(optionsButton);
+    await comp.showAddRecommended(optionsButton);
+    expect(comp.recommendedReturnFocus).toBe(optionsButton);
 
-    comp.watch.examplesDialog.call(comp, false);
+    comp.watch.recommendedDialog.call(comp, false);
     expect(document.activeElement).toBe(optionsButton);
   });
 
-  test('showAddExamples records the return focus even when alarms are not loaded', async () => {
+  test('showAddRecommended records the return focus even when alarms are not loaded', async () => {
     comp.alarmsLoaded = false;
     const optionsButton = mount(document.createElement('button'));
 
-    await comp.showAddExamples(optionsButton);
+    await comp.showAddRecommended(optionsButton);
 
-    expect(comp.examplesReturnFocus).toBe(optionsButton);
-    expect(comp.examplesDialog).toBe(false);
+    expect(comp.recommendedReturnFocus).toBe(optionsButton);
+    expect(comp.recommendedDialog).toBe(false);
   });
 
-  test('examplesDialog(true) does not move focus', async () => {
+  test('recommendedDialog(true) does not move focus', async () => {
     const opener = mount(document.createElement('button'));
     opener.focus();
-    await comp.showAddExamples();
+    await comp.showAddRecommended();
 
     const other = mount(document.createElement('button'));
     other.focus();
-    comp.watch.examplesDialog.call(comp, true);
+    comp.watch.recommendedDialog.call(comp, true);
     expect(document.activeElement).toBe(other);
   });
 
-  test('restoreExamplesFocus falls back to the add alarm button when the opener was removed', async () => {
+  test('restoreRecommendedFocus falls back to the add alarm button when the opener was removed', async () => {
     const opener = mount(document.createElement('button'));
     opener.focus();
-    await comp.showAddExamples();
+    await comp.showAddRecommended();
 
     opener.remove();
     const addButton = mount(Object.assign(document.createElement('button'), { id: 'grid-add-alarm-button' }));
 
-    comp.watch.examplesDialog.call(comp, false);
+    comp.watch.recommendedDialog.call(comp, false);
     expect(document.activeElement).toBe(addButton);
-    expect(comp.examplesReturnFocus).toBeNull();
+    expect(comp.recommendedReturnFocus).toBeNull();
   });
 
-  test('restoreExamplesFocus falls back to the alarms table when there is no add button', async () => {
+  test('restoreRecommendedFocus falls back to the alarms table when there is no add button', async () => {
     const opener = mount(document.createElement('button'));
     opener.focus();
-    await comp.showAddExamples();
+    await comp.showAddRecommended();
     opener.remove();
 
     const root = mount(document.createElement('div'));
@@ -931,63 +930,63 @@ describe('example alarms', () => {
     root.appendChild(table);
     comp.$el = root;
 
-    comp.watch.examplesDialog.call(comp, false);
+    comp.watch.recommendedDialog.call(comp, false);
     expect(document.activeElement).toBe(table);
   });
 
-  test('restoreExamplesFocus treats document.body as no opener', async () => {
+  test('restoreRecommendedFocus treats document.body as no opener', async () => {
     const addButton = mount(Object.assign(document.createElement('button'), { id: 'grid-add-alarm-button' }));
 
-    await comp.showAddExamples(document.body);
-    expect(comp.examplesReturnFocus).toBe(document.body);
+    await comp.showAddRecommended(document.body);
+    expect(comp.recommendedReturnFocus).toBe(document.body);
 
-    comp.watch.examplesDialog.call(comp, false);
+    comp.watch.recommendedDialog.call(comp, false);
     expect(document.activeElement).toBe(addButton);
-    expect(comp.examplesReturnFocus).toBeNull();
+    expect(comp.recommendedReturnFocus).toBeNull();
   });
 
-  test('restoreExamplesFocus does not throw when no focus target exists', async () => {
-    await comp.showAddExamples(document.body);
+  test('restoreRecommendedFocus does not throw when no focus target exists', async () => {
+    await comp.showAddRecommended(document.body);
     comp.$el = undefined;
-    expect(() => comp.watch.examplesDialog.call(comp, false)).not.toThrow();
-    expect(comp.examplesReturnFocus).toBeNull();
+    expect(() => comp.watch.recommendedDialog.call(comp, false)).not.toThrow();
+    expect(comp.recommendedReturnFocus).toBeNull();
   });
 });
 
-test('example alarms dialogs are wired with data-aids and handlers', () => {
+test('recommended alarms dialogs are wired with data-aids and handlers', () => {
   const fs = require('fs');
   const path = require('path');
   const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
 
-  expect(tmpl).toContain('v-model="examplesDialog"');
-  expect(tmpl).toContain('data-aid="alarms_examples_dialog"');
-  expect(tmpl).toContain('@click="examplesDialog = false" data-aid="alarms_examples_cancel"');
-  expect(tmpl).toContain(':disabled="examplesSelected.length === 0 || loading" @click="addExamples()" data-aid="alarms_examples_add"');
-  expect(tmpl).toContain('v-model="examplesSelected" :value="entry.index"');
+  expect(tmpl).toContain('v-model="recommendedDialog"');
+  expect(tmpl).toContain('data-aid="alarms_recommended_dialog"');
+  expect(tmpl).toContain('@click="recommendedDialog = false" data-aid="alarms_recommended_cancel"');
+  expect(tmpl).toContain(':disabled="recommendedSelected.length === 0 || loading" @click="addRecommended()" data-aid="alarms_recommended_add"');
+  expect(tmpl).toContain('v-model="recommendedSelected" :value="entry.index"');
 
-  expect(tmpl).toContain('v-model="examplesDuplicateDialog"');
-  expect(tmpl).toContain('data-aid="alarms_examples_duplicate_dialog"');
-  expect(tmpl).toContain('@click="examplesDuplicateDialog = false" data-aid="alarms_examples_duplicate_cancel"');
-  expect(tmpl).toContain(':disabled="loading" @click="importExamples()" data-aid="alarms_examples_duplicate_confirm"');
+  expect(tmpl).toContain('v-model="recommendedDuplicateDialog"');
+  expect(tmpl).toContain('data-aid="alarms_recommended_duplicate_dialog"');
+  expect(tmpl).toContain('@click="recommendedDuplicateDialog = false" data-aid="alarms_recommended_duplicate_cancel"');
+  expect(tmpl).toContain(':disabled="loading" @click="importRecommended()" data-aid="alarms_recommended_duplicate_confirm"');
   expect(tmpl).toContain('v-for="(name, idx) in selectedDuplicateNames()"');
 });
 
-test('example alarms dialogs are labelled by their card titles', () => {
+test('recommended alarms dialogs are labelled by their card titles', () => {
   const fs = require('fs');
   const path = require('path');
   const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
 
-  expect(tmpl).toContain('aria-labelledby="alarms_examples_title" data-aid="alarms_examples_dialog"');
-  expect(tmpl).toContain('<v-card-title id="alarms_examples_title"');
-  expect(tmpl).toContain('aria-labelledby="alarms_examples_duplicate_title" data-aid="alarms_examples_duplicate_dialog"');
-  expect(tmpl).toContain('<v-card-title id="alarms_examples_duplicate_title"');
+  expect(tmpl).toContain('aria-labelledby="alarms_recommended_title" data-aid="alarms_recommended_dialog"');
+  expect(tmpl).toContain('<v-card-title id="alarms_recommended_title"');
+  expect(tmpl).toContain('aria-labelledby="alarms_recommended_duplicate_title" data-aid="alarms_recommended_duplicate_dialog"');
+  expect(tmpl).toContain('<v-card-title id="alarms_recommended_duplicate_title"');
 });
 
-test('example alarms i18n keys are defined', () => {
+test('recommended alarms i18n keys are defined', () => {
   const en = global.i18n.getLocalizedTranslations('en-US');
-  for (const key of ['alarmNoAlarms', 'alarmExamplesHint', 'alarmAddExamples', 'alarmExamplesDescription',
-    'alarmExamplesExists', 'alarmExamplesDuplicateTitle', 'alarmExamplesDuplicateMessage',
-    'alarmExamplesAddAnyway', 'alarmExamplesFailed', 'gridOptionsExampleAlarmsHint']) {
+  for (const key of ['alarmNoAlarms', 'alarmRecommendedHint', 'alarmAddRecommended', 'alarmRecommendedDescription',
+    'alarmRecommendedExists', 'alarmRecommendedDuplicateTitle', 'alarmRecommendedDuplicateMessage',
+    'alarmRecommendedAddAnyway', 'alarmRecommendedFailed', 'gridOptionsRecommendedAlarmsHint']) {
     expect(typeof en[key]).toBe('string');
     expect(en[key].length).toBeGreaterThan(0);
   }

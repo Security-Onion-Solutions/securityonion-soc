@@ -48,11 +48,11 @@ components.push({
         alarmToDelete: null,
         alarmsLoaded: false,
         loadPromise: null,
-        examplesDialog: false,
-        examplesSelected: [],
-        examplesDuplicateDialog: false,
-        examplesFailedNames: [],
-        examplesReturnFocus: null,
+        recommendedDialog: false,
+        recommendedSelected: [],
+        recommendedDuplicateDialog: false,
+        recommendedFailedNames: [],
+        recommendedReturnFocus: null,
         form: {
           isEdit: false,
           valid: false,
@@ -178,21 +178,21 @@ components.push({
           value: d.id,
         }));
       },
-      exampleAlarms() {
-        const examples = this.$root?.parameters?.grid?.exampleAlarms;
-        if (!Array.isArray(examples)) {
+      recommendedAlarms() {
+        const recommended = this.$root?.parameters?.grid?.recommendedAlarms;
+        if (!Array.isArray(recommended)) {
           return [];
         }
         const entries = [];
-        examples.forEach((alarm, index) => {
+        recommended.forEach((alarm, index) => {
           if (alarm && typeof alarm.name === 'string' && alarm.name.trim()) {
             entries.push({ index, alarm, used: this.isAlarmNameUsed(alarm.name) });
           }
         });
         return entries;
       },
-      hasExampleAlarms() {
-        return this.exampleAlarms.length > 0;
+      hasRecommendedAlarms() {
+        return this.recommendedAlarms.length > 0;
       },
       userOptions() {
         return (this.users || []).map(u => ({
@@ -202,9 +202,9 @@ components.push({
       },
     },
     watch: {
-      examplesDialog(val) {
+      recommendedDialog(val) {
         if (!val) {
-          this.$nextTick(() => this.restoreExamplesFocus());
+          this.$nextTick(() => this.restoreRecommendedFocus());
         }
       },
     },
@@ -486,19 +486,19 @@ components.push({
         const target = String(name ?? '').trim().toLowerCase();
         return (this.alarms || []).some(a => typeof a?.name === 'string' && a.name.trim().toLowerCase() === target);
       },
-      async showAddExamples(returnFocus) {
-        this.examplesReturnFocus = returnFocus || document.activeElement;
+      async showAddRecommended(returnFocus) {
+        this.recommendedReturnFocus = returnFocus || document.activeElement;
         if (this.loadPromise) {
           await this.loadPromise;
         }
         if (!this.alarmsLoaded) return;
-        this.examplesFailedNames = [];
-        this.examplesSelected = this.exampleAlarms.filter(e => !e.used).map(e => e.index);
-        this.examplesDialog = true;
+        this.recommendedFailedNames = [];
+        this.recommendedSelected = this.recommendedAlarms.filter(e => !e.used).map(e => e.index);
+        this.recommendedDialog = true;
       },
-      restoreExamplesFocus() {
-        const target = this.examplesReturnFocus;
-        this.examplesReturnFocus = null;
+      restoreRecommendedFocus() {
+        const target = this.recommendedReturnFocus;
+        this.recommendedReturnFocus = null;
         if (target?.isConnected && target !== document.body) {
           target.focus();
           return;
@@ -507,43 +507,43 @@ components.push({
         fallback?.focus();
       },
       selectedDuplicateNames() {
-        return this.exampleAlarms
-          .filter(e => e.used && this.examplesSelected.includes(e.index))
+        return this.recommendedAlarms
+          .filter(e => e.used && this.recommendedSelected.includes(e.index))
           .map(e => e.alarm.name);
       },
-      exampleDescriptionIds(entry) {
-        const prefix = `alarms_examples_${entry.index}`;
+      recommendedDescriptionIds(entry) {
+        const prefix = `alarms_recommended_${entry.index}`;
         const ids = [`${prefix}_condition`, `${prefix}_severity`];
         if (entry.used) {
           ids.push(`${prefix}_exists`);
         }
         return ids.join(' ');
       },
-      addExamples() {
+      addRecommended() {
         if (this.selectedDuplicateNames().length > 0) {
-          this.examplesDuplicateDialog = true;
+          this.recommendedDuplicateDialog = true;
           return;
         }
-        this.importExamples();
+        this.importRecommended();
       },
-      buildExamplePayload(example) {
-        const { id, ...payload } = example;
+      buildRecommendedPayload(recommendedAlarm) {
+        const { id, ...payload } = recommendedAlarm;
         payload.threshold = String(payload.threshold);
         payload.durationSeconds = Number(payload.durationSeconds) || 0;
         payload.enabled = payload.enabled !== false;
         return payload;
       },
-      async importExamples() {
-        const selected = this.exampleAlarms.filter(e => this.examplesSelected.includes(e.index));
+      async importRecommended() {
+        const selected = this.recommendedAlarms.filter(e => this.recommendedSelected.includes(e.index));
         const failed = [];
         this.$root?.startLoading?.();
         this.loading = true;
         try {
           for (const entry of selected) {
             try {
-              await this.$root.papi.post('alarms', this.buildExamplePayload(entry.alarm));
+              await this.$root.papi.post('alarms', this.buildRecommendedPayload(entry.alarm));
             } catch (error) {
-              this.$root.log(`Failed to add example alarm: ${error}`);
+              this.$root.log(`Failed to add recommended alarm: ${error}`);
               failed.push(entry);
             }
           }
@@ -551,11 +551,11 @@ components.push({
           this.loading = false;
           this.$root?.stopLoading?.();
         }
-        this.examplesFailedNames = failed.map(e => e.alarm.name);
-        this.examplesSelected = failed.map(e => e.index);
-        this.examplesDuplicateDialog = false;
+        this.recommendedFailedNames = failed.map(e => e.alarm.name);
+        this.recommendedSelected = failed.map(e => e.index);
+        this.recommendedDuplicateDialog = false;
         if (failed.length === 0) {
-          this.examplesDialog = false;
+          this.recommendedDialog = false;
         }
         await this.loadData();
         if (typeof this.$emit === 'function') {

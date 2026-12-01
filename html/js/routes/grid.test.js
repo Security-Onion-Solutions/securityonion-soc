@@ -681,9 +681,9 @@ test('packets per second i18n keys', () => {
 	expect(en.unitPps).toBe('Unit: packets/s');
 });
 
-test('addExampleAlarms closes Options, switches to the Alarms tab and opens the examples', () => {
-	const showAddExamples = jest.fn();
-	comp.$refs = { alarmsManager: { showAddExamples } };
+test('addRecommendedAlarms closes Options, switches to the Alarms tab and opens the recommended alarms', () => {
+	const showAddRecommended = jest.fn();
+	comp.$refs = { alarmsManager: { showAddRecommended } };
 	comp.showOptionsDialog = true;
 	comp.activeTab = 'nodes';
 
@@ -692,34 +692,34 @@ test('addExampleAlarms closes Options, switches to the Alarms tab and opens the 
 	document.body.appendChild(optionsHeader);
 
 	try {
-		comp.addExampleAlarms();
+		comp.addRecommendedAlarms();
 
 		expect(comp.showOptionsDialog).toBe(false);
 		expect(comp.activeTab).toBe('alarms');
-		expect(showAddExamples).toHaveBeenCalledTimes(1);
-		expect(showAddExamples).toHaveBeenCalledWith(optionsHeader);
+		expect(showAddRecommended).toHaveBeenCalledTimes(1);
+		expect(showAddRecommended).toHaveBeenCalledWith(optionsHeader);
 	} finally {
 		optionsHeader.remove();
 	}
 });
 
-test('addExampleAlarms waits one more tick for the alarms manager', () => {
-	const showAddExamples = jest.fn();
+test('addRecommendedAlarms waits one more tick for the alarms manager', () => {
+	const showAddRecommended = jest.fn();
 	const originalNextTick = comp.$nextTick;
 	const ticks = [];
 	comp.$nextTick = (fn) => ticks.push(fn);
 	comp.$refs = {};
 
-	comp.addExampleAlarms();
+	comp.addRecommendedAlarms();
 	ticks.shift()();
-	expect(showAddExamples).not.toHaveBeenCalled();
-	comp.$refs = { alarmsManager: { showAddExamples } };
+	expect(showAddRecommended).not.toHaveBeenCalled();
+	comp.$refs = { alarmsManager: { showAddRecommended } };
 	ticks.shift()();
-	expect(showAddExamples).toHaveBeenCalledTimes(1);
+	expect(showAddRecommended).toHaveBeenCalledTimes(1);
 
 	comp.$root.log = jest.fn();
 	comp.$refs = {};
-	comp.addExampleAlarms();
+	comp.addRecommendedAlarms();
 	ticks.shift()();
 	ticks.shift()();
 	expect(ticks).toHaveLength(0);
@@ -728,46 +728,44 @@ test('addExampleAlarms waits one more tick for the alarms manager', () => {
 	comp.$nextTick = originalNextTick;
 });
 
-test('showExampleAlarmsButton requires an admin, alarms enabled and examples', () => {
+test('showRecommendedAlarmsButton requires an admin, alarms enabled and recommended alarms', () => {
 	const originalParameters = comp.$root.parameters;
 	const originalIsUserAdmin = comp.isUserAdmin;
 	const originalAlarmsEnabled = comp.alarmsEnabled;
-	comp.$root.parameters = { grid: { exampleAlarms: [{ name: 'Root Disk Usage' }] } };
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: 'Root Disk Usage' }] } };
 
 	comp.isUserAdmin = true;
 	comp.alarmsEnabled = true;
-	expect(comp.showExampleAlarmsButton()).toBe(true);
+	expect(comp.showRecommendedAlarmsButton()).toBe(true);
 
 	comp.isUserAdmin = false;
-	expect(comp.showExampleAlarmsButton()).toBe(false);
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
 
 	comp.isUserAdmin = true;
 	comp.alarmsEnabled = false;
-	expect(comp.showExampleAlarmsButton()).toBe(false);
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
 
 	comp.alarmsEnabled = true;
-	comp.$root.parameters = { grid: { exampleAlarms: [] } };
-	expect(comp.showExampleAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
 	comp.$root.parameters = { grid: {} };
-	expect(comp.showExampleAlarmsButton()).toBe(false);
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
 
 	comp.$root.parameters = originalParameters;
 	comp.isUserAdmin = originalIsUserAdmin;
 	comp.alarmsEnabled = originalAlarmsEnabled;
 });
 
-test('grid template wires the example alarms button and drops the examples-closed event', () => {
+test('grid template wires the recommended alarms button', () => {
 	const fs = require('fs');
 	const path = require('path');
 	const html = fs.readFileSync(path.join(__dirname, '../../pages/grid.html'), 'utf8');
 
-	expect(html).toContain('v-if="showExampleAlarmsButton()"');
-	expect(html).toContain('data-aid="grid_options_example_alarms"');
-	expect(html).toContain('data-aid="grid_options_add_example_alarms_button"');
-	expect(html).toContain('@click="addExampleAlarms()"');
-	expect(html).toContain('{{ i18n.alarmAddExamples }}');
-	expect(html).toContain('{{ i18n.gridOptionsExampleAlarmsHint }}');
-	expect(html).not.toContain('@examples-closed');
-	expect(html).not.toContain('onExamplesClosed');
+	expect(html).toContain('v-if="showRecommendedAlarmsButton()"');
+	expect(html).toContain('data-aid="grid_options_recommended_alarms"');
+	expect(html).toContain('data-aid="grid_options_add_recommended_alarms_button"');
+	expect(html).toContain('@click="addRecommendedAlarms()"');
+	expect(html).toContain('{{ i18n.alarmAddRecommended }}');
+	expect(html).toContain('{{ i18n.gridOptionsRecommendedAlarmsHint }}');
 	expect(html).toContain('id="gridOptionsHeader"');
 });
