@@ -588,11 +588,18 @@ describe('example alarms', () => {
   ];
   let originalParameters;
   let originalSelectedGridId;
+  const domNodes = [];
+  function mount(el) {
+    document.body.appendChild(el);
+    domNodes.push(el);
+    return el;
+  }
 
   beforeEach(() => {
     originalParameters = comp.$root.parameters;
     originalSelectedGridId = comp.$root.selectedGridId;
     comp.$root.parameters = { grid: { exampleAlarms: examples } };
+    comp.$root.log = jest.fn();
     comp.alarms = [];
     comp.alarmsLoaded = true;
     comp.loadPromise = null;
@@ -600,12 +607,16 @@ describe('example alarms', () => {
     comp.examplesDuplicateDialog = false;
     comp.examplesSelected = [];
     comp.examplesFailedNames = [];
+    comp.examplesReturnFocus = null;
+    comp.$el = undefined;
     comp.$emit = jest.fn();
   });
 
   afterEach(() => {
     comp.$root.parameters = originalParameters;
     comp.$root.selectedGridId = originalSelectedGridId;
+    while (domNodes.length) domNodes.pop().remove();
+    comp.$el = undefined;
   });
 
   test('exampleAlarms keeps list order, marks used names and drops invalid names', () => {
@@ -756,6 +767,7 @@ describe('example alarms', () => {
     expect(comp.examplesFailedNames).toEqual([]);
     expect(comp.loadData).toHaveBeenCalled();
     expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
+    expect(comp.$root.log).not.toHaveBeenCalled();
   });
 
   test('importExamples keeps going past a failure and reports it', async () => {
@@ -782,6 +794,8 @@ describe('example alarms', () => {
     expect(comp.loadData).toHaveBeenCalled();
     expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
     expect(comp.$root.showError).not.toHaveBeenCalled();
+    expect(comp.$root.log).toHaveBeenCalledTimes(1);
+    expect(comp.$root.log).toHaveBeenCalledWith('Failed to add example alarm: Error: bad');
   });
 
   test('importExamples stops loading when every post fails and keeps names as text', async () => {
@@ -834,11 +848,109 @@ describe('example alarms', () => {
     expect(comp.$root.unsubscribe).toHaveBeenCalledWith('alarm:states-reset', comp.onAlarmStatesReset);
   });
 
-  test('closing the examples dialog emits examples-closed', () => {
+  test('examples dialog no longer emits examples-closed', () => {
+    expect(comp.emits).not.toContain('examples-closed');
     comp.watch.examplesDialog.call(comp, true);
-    expect(comp.$emit).not.toHaveBeenCalled();
     comp.watch.examplesDialog.call(comp, false);
-    expect(comp.$emit).toHaveBeenCalledWith('examples-closed');
+    expect(comp.$emit).not.toHaveBeenCalled();
+  });
+
+  test('showAddExamples records the focused opener and restore returns focus to it', async () => {
+    const opener = mount(document.createElement('button'));
+    opener.focus();
+    expect(document.activeElement).toBe(opener);
+
+    await comp.showAddExamples();
+    expect(comp.examplesReturnFocus).toBe(opener);
+    expect(comp.examplesDialog).toBe(true);
+
+    mount(document.createElement('button')).focus();
+    expect(document.activeElement).not.toBe(opener);
+
+    comp.watch.examplesDialog.call(comp, false);
+
+    expect(document.activeElement).toBe(opener);
+    expect(comp.examplesReturnFocus).toBeNull();
+  });
+
+  test('showAddExamples returns to the explicit Options button, not the active element', async () => {
+    const optionsButton = mount(document.createElement('button'));
+    mount(document.createElement('button')).focus();
+
+    await comp.showAddExamples(optionsButton);
+    expect(comp.examplesReturnFocus).toBe(optionsButton);
+
+    comp.watch.examplesDialog.call(comp, false);
+    expect(document.activeElement).toBe(optionsButton);
+  });
+
+  test('showAddExamples records the return focus even when alarms are not loaded', async () => {
+    comp.alarmsLoaded = false;
+    const optionsButton = mount(document.createElement('button'));
+
+    await comp.showAddExamples(optionsButton);
+
+    expect(comp.examplesReturnFocus).toBe(optionsButton);
+    expect(comp.examplesDialog).toBe(false);
+  });
+
+  test('examplesDialog(true) does not move focus', async () => {
+    const opener = mount(document.createElement('button'));
+    opener.focus();
+    await comp.showAddExamples();
+
+    const other = mount(document.createElement('button'));
+    other.focus();
+    comp.watch.examplesDialog.call(comp, true);
+    expect(document.activeElement).toBe(other);
+  });
+
+  test('restoreExamplesFocus falls back to the add alarm button when the opener was removed', async () => {
+    const opener = mount(document.createElement('button'));
+    opener.focus();
+    await comp.showAddExamples();
+
+    opener.remove();
+    const addButton = mount(Object.assign(document.createElement('button'), { id: 'grid-add-alarm-button' }));
+
+    comp.watch.examplesDialog.call(comp, false);
+    expect(document.activeElement).toBe(addButton);
+    expect(comp.examplesReturnFocus).toBeNull();
+  });
+
+  test('restoreExamplesFocus falls back to the alarms table when there is no add button', async () => {
+    const opener = mount(document.createElement('button'));
+    opener.focus();
+    await comp.showAddExamples();
+    opener.remove();
+
+    const root = mount(document.createElement('div'));
+    const table = document.createElement('div');
+    table.setAttribute('data-aid', 'alarms_table');
+    table.tabIndex = -1;
+    root.appendChild(table);
+    comp.$el = root;
+
+    comp.watch.examplesDialog.call(comp, false);
+    expect(document.activeElement).toBe(table);
+  });
+
+  test('restoreExamplesFocus treats document.body as no opener', async () => {
+    const addButton = mount(Object.assign(document.createElement('button'), { id: 'grid-add-alarm-button' }));
+
+    await comp.showAddExamples(document.body);
+    expect(comp.examplesReturnFocus).toBe(document.body);
+
+    comp.watch.examplesDialog.call(comp, false);
+    expect(document.activeElement).toBe(addButton);
+    expect(comp.examplesReturnFocus).toBeNull();
+  });
+
+  test('restoreExamplesFocus does not throw when no focus target exists', async () => {
+    await comp.showAddExamples(document.body);
+    comp.$el = undefined;
+    expect(() => comp.watch.examplesDialog.call(comp, false)).not.toThrow();
+    expect(comp.examplesReturnFocus).toBeNull();
   });
 });
 
@@ -858,6 +970,17 @@ test('example alarms dialogs are wired with data-aids and handlers', () => {
   expect(tmpl).toContain('@click="examplesDuplicateDialog = false" data-aid="alarms_examples_duplicate_cancel"');
   expect(tmpl).toContain(':disabled="loading" @click="importExamples()" data-aid="alarms_examples_duplicate_confirm"');
   expect(tmpl).toContain('v-for="(name, idx) in selectedDuplicateNames()"');
+});
+
+test('example alarms dialogs are labelled by their card titles', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
+
+  expect(tmpl).toContain('aria-labelledby="alarms_examples_title" data-aid="alarms_examples_dialog"');
+  expect(tmpl).toContain('<v-card-title id="alarms_examples_title"');
+  expect(tmpl).toContain('aria-labelledby="alarms_examples_duplicate_title" data-aid="alarms_examples_duplicate_dialog"');
+  expect(tmpl).toContain('<v-card-title id="alarms_examples_duplicate_title"');
 });
 
 test('example alarms i18n keys are defined', () => {

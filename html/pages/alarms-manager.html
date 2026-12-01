@@ -196,7 +196,7 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="examplesDialog" persistent max-width="750" scrollable data-aid="alarms_examples_dialog">
+  <v-dialog v-model="examplesDialog" persistent max-width="750" scrollable aria-labelledby="alarms_examples_title" data-aid="alarms_examples_dialog">
     <v-card>
       <v-card-title id="alarms_examples_title" class="py-4" role="heading" aria-level="2">
         {{ i18n.alarmAddExamples }}
@@ -227,9 +227,9 @@
     </v-card>
   </v-dialog>
 
-  <v-dialog v-model="examplesDuplicateDialog" persistent max-width="480" data-aid="alarms_examples_duplicate_dialog">
+  <v-dialog v-model="examplesDuplicateDialog" persistent max-width="480" aria-labelledby="alarms_examples_duplicate_title" data-aid="alarms_examples_duplicate_dialog">
     <v-card>
-      <v-card-title class="text-headline-small">
+      <v-card-title id="alarms_examples_duplicate_title" class="text-headline-small">
         {{ i18n.alarmExamplesDuplicateTitle }}
       </v-card-title>
       <v-card-text>

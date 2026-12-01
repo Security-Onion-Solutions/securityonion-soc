@@ -15,7 +15,7 @@ components.push({
         default: true,
       },
     },
-    emits: ['alarms-loaded', 'alarm-saved', 'alarm-deleted', 'examples-closed'],
+    emits: ['alarms-loaded', 'alarm-saved', 'alarm-deleted'],
     data() {
       return {
         i18n: this.$root?.i18n || {},
@@ -52,6 +52,7 @@ components.push({
         examplesSelected: [],
         examplesDuplicateDialog: false,
         examplesFailedNames: [],
+        examplesReturnFocus: null,
         form: {
           isEdit: false,
           valid: false,
@@ -202,8 +203,8 @@ components.push({
     },
     watch: {
       examplesDialog(val) {
-        if (!val && typeof this.$emit === 'function') {
-          this.$emit('examples-closed');
+        if (!val) {
+          this.$nextTick(() => this.restoreExamplesFocus());
         }
       },
     },
@@ -485,7 +486,8 @@ components.push({
         const target = String(name ?? '').trim().toLowerCase();
         return (this.alarms || []).some(a => typeof a?.name === 'string' && a.name.trim().toLowerCase() === target);
       },
-      async showAddExamples() {
+      async showAddExamples(returnFocus) {
+        this.examplesReturnFocus = returnFocus || document.activeElement;
         if (this.loadPromise) {
           await this.loadPromise;
         }
@@ -493,6 +495,16 @@ components.push({
         this.examplesFailedNames = [];
         this.examplesSelected = this.exampleAlarms.filter(e => !e.used).map(e => e.index);
         this.examplesDialog = true;
+      },
+      restoreExamplesFocus() {
+        const target = this.examplesReturnFocus;
+        this.examplesReturnFocus = null;
+        if (target?.isConnected && target !== document.body) {
+          target.focus();
+          return;
+        }
+        const fallback = document.getElementById('grid-add-alarm-button') || this.$el?.querySelector?.('[data-aid="alarms_table"]');
+        fallback?.focus();
       },
       selectedDuplicateNames() {
         return this.exampleAlarms
@@ -531,6 +543,7 @@ components.push({
             try {
               await this.$root.papi.post('alarms', this.buildExamplePayload(entry.alarm));
             } catch (error) {
+              this.$root.log(`Failed to add example alarm: ${error}`);
               failed.push(entry);
             }
           }

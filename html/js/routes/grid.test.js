@@ -687,12 +687,20 @@ test('addExampleAlarms closes Options, switches to the Alarms tab and opens the 
 	comp.showOptionsDialog = true;
 	comp.activeTab = 'nodes';
 
-	comp.addExampleAlarms();
+	const optionsHeader = document.createElement('button');
+	optionsHeader.id = 'gridOptionsHeader';
+	document.body.appendChild(optionsHeader);
 
-	expect(comp.showOptionsDialog).toBe(false);
-	expect(comp.activeTab).toBe('alarms');
-	expect(showAddExamples).toHaveBeenCalledTimes(1);
-	expect(comp.examplesOpenedFromOptions).toBe(true);
+	try {
+		comp.addExampleAlarms();
+
+		expect(comp.showOptionsDialog).toBe(false);
+		expect(comp.activeTab).toBe('alarms');
+		expect(showAddExamples).toHaveBeenCalledTimes(1);
+		expect(showAddExamples).toHaveBeenCalledWith(optionsHeader);
+	} finally {
+		optionsHeader.remove();
+	}
 });
 
 test('addExampleAlarms waits one more tick for the alarms manager', () => {
@@ -716,27 +724,8 @@ test('addExampleAlarms waits one more tick for the alarms manager', () => {
 	ticks.shift()();
 	expect(ticks).toHaveLength(0);
 	expect(comp.$root.log).toHaveBeenCalled();
-	expect(comp.examplesOpenedFromOptions).toBe(false);
 
 	comp.$nextTick = originalNextTick;
-});
-
-test('onExamplesClosed returns focus to the Options button only when opened from Options', () => {
-	const focus = jest.fn();
-	const originalGetElementById = document.getElementById;
-	document.getElementById = jest.fn(() => ({ focus }));
-
-	comp.examplesOpenedFromOptions = false;
-	comp.onExamplesClosed();
-	expect(focus).not.toHaveBeenCalled();
-
-	comp.examplesOpenedFromOptions = true;
-	comp.onExamplesClosed();
-	expect(document.getElementById).toHaveBeenCalledWith('gridOptionsHeader');
-	expect(focus).toHaveBeenCalledTimes(1);
-	expect(comp.examplesOpenedFromOptions).toBe(false);
-
-	document.getElementById = originalGetElementById;
 });
 
 test('showExampleAlarmsButton requires an admin, alarms enabled and examples', () => {
@@ -767,7 +756,7 @@ test('showExampleAlarmsButton requires an admin, alarms enabled and examples', (
 	comp.alarmsEnabled = originalAlarmsEnabled;
 });
 
-test('grid template wires the example alarms button and the examples-closed event', () => {
+test('grid template wires the example alarms button and drops the examples-closed event', () => {
 	const fs = require('fs');
 	const path = require('path');
 	const html = fs.readFileSync(path.join(__dirname, '../../pages/grid.html'), 'utf8');
@@ -778,6 +767,7 @@ test('grid template wires the example alarms button and the examples-closed even
 	expect(html).toContain('@click="addExampleAlarms()"');
 	expect(html).toContain('{{ i18n.alarmAddExamples }}');
 	expect(html).toContain('{{ i18n.gridOptionsExampleAlarmsHint }}');
-	expect(html).toContain('@examples-closed="onExamplesClosed"');
+	expect(html).not.toContain('@examples-closed');
+	expect(html).not.toContain('onExamplesClosed');
 	expect(html).toContain('id="gridOptionsHeader"');
 });
