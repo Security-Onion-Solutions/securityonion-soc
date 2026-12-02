@@ -45,7 +45,7 @@
       </v-card-title>
       <v-card-text>
         <v-form ref="scheduleForm" v-model="form.valid" @submit.prevent="saveSchedule">
-          <v-row dense>
+          <v-row density="comfortable">
             <v-col cols="12">
               <v-text-field v-model="form.name" :label="i18n.name + ' *'" :rules="[$root.validators.required]" maxlength="50" required autofocus data-aid="schedule_form_name"></v-text-field>
             </v-col>
@@ -111,13 +111,13 @@
               </div>
             </v-expansion-panel-title>
             <v-expansion-panel-text class="pt-3">
-              <v-row dense>
+              <v-row density="comfortable">
                 <v-col cols="12" sm="6">
                   <v-select v-model="def.type" :items="recurrenceTypes" item-title="title" item-value="value" :label="i18n.recurrence" density="compact" data-aid="schedule_def_type"></v-select>
                 </v-col>
               </v-row>
 
-              <v-row dense align="center" class="my-1">
+              <v-row density="comfortable" align="center" class="my-1">
                 <v-col cols="12" sm="4" class="d-flex align-center mb-sm-0 mb-2">
                   <v-switch v-model="def.allDay" color="primary" inset :label="i18n.allDay" density="compact" hide-details data-aid="schedule_def_allday"></v-switch>
                 </v-col>
@@ -132,7 +132,7 @@
               </v-row>
 
               <!-- Weekly Days of Week -->
-              <v-row dense v-if="def.type === 'weekly'">
+              <v-row density="comfortable" v-if="def.type === 'weekly'">
                 <v-col cols="12">
                   <v-select v-model="def.daysOfWeek" :items="daysOfWeekOptions" item-title="title" item-value="value" :label="i18n.daysOfWeek" multiple chips closable-chips density="compact" data-aid="schedule_def_daysofweek"></v-select>
                 </v-col>
@@ -140,7 +140,7 @@
 
               <!-- Monthly details: Day of Month vs Nth Weekday -->
               <template v-if="def.type === 'monthly'">
-                <v-row dense>
+                <v-row density="comfortable">
                   <v-col cols="12" sm="6">
                     <v-select v-model="def.mode" :items="patternModeOptions" item-title="title" item-value="value" :label="i18n.recurrencePattern" density="compact" data-aid="schedule_def_monthly_mode"></v-select>
                   </v-col>
@@ -160,12 +160,12 @@
 
               <!-- Annually details: Month(s) + Day of Month vs Nth Weekday -->
               <template v-if="def.type === 'annually'">
-                <v-row dense>
+                <v-row density="comfortable">
                   <v-col cols="12">
                     <v-select v-model="def.months" :items="monthOptions" item-title="title" item-value="value" :label="i18n.scheduleMonths" multiple chips closable-chips density="compact" data-aid="schedule_def_months"></v-select>
                   </v-col>
                 </v-row>
-                <v-row dense>
+                <v-row density="comfortable">
                   <v-col cols="12" sm="6">
                     <v-select v-model="def.mode" :items="patternModeOptions" item-title="title" item-value="value" :label="i18n.recurrencePattern" density="compact" data-aid="schedule_def_annual_mode"></v-select>
                   </v-col>
