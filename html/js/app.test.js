@@ -472,6 +472,21 @@ test('loadServerSettings', async () => {
   app.permissions = [];
 });
 
+test('a failed background info refresh keeps the permission list', async () => {
+  app.permissions = ['automations/read', 'assistant/read'];
+  app.loadServerSettingsTime = 0;
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  resetPapi();
+  const get = mockPapi("get", null, new Error('boom'));
+
+  await app.loadServerSettings(true);
+
+  expect(get).toHaveBeenCalled();
+  expect(app.permissions).toEqual(['automations/read', 'assistant/read']);
+  expect(app.userHasPerm('automations/read')).toBe(true);
+  app.permissions = [];
+});
+
 test('localizeMessage', () => {
   expect(app.localizeMessage(null)).toBe("");
   expect(app.localizeMessage('create')).toBe("Create");
