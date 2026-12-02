@@ -46,6 +46,15 @@ components.push({
         alarmDialog: false,
         deleteAlarmDialog: false,
         alarmToDelete: null,
+        alarmsLoaded: false,
+        loadPromise: null,
+        recommendedDialog: false,
+        recommendedSelected: [],
+        recommendedDuplicateDialog: false,
+        recommendedFailures: [],
+        recommendedAddedMessage: '',
+        recommendedReturnFocus: null,
+        alarmsLoadError: null,
         form: {
           isEdit: false,
           valid: false,
@@ -171,11 +180,34 @@ components.push({
           value: d.id,
         }));
       },
+      recommendedAlarms() {
+        const recommended = this.$root?.parameters?.grid?.recommendedAlarms;
+        if (!Array.isArray(recommended)) {
+          return [];
+        }
+        const entries = [];
+        recommended.forEach((alarm, index) => {
+          if (alarm && typeof alarm.name === 'string' && alarm.name.trim()) {
+            entries.push({ index, alarm, used: this.isAlarmNameUsed(alarm.name) });
+          }
+        });
+        return entries;
+      },
+      hasRecommendedAlarms() {
+        return this.recommendedAlarms.length > 0;
+      },
       userOptions() {
         return (this.users || []).map(u => ({
           title: u.email || u.name || u.id,
           value: u.id,
         }));
+      },
+    },
+    watch: {
+      recommendedDialog(val) {
+        if (!val) {
+          this.$nextTick(() => this.restoreRecommendedFocus());
+        }
       },
     },
     created() {
@@ -185,12 +217,14 @@ components.push({
       if (this.$root?.subscribe) {
         this.$root.subscribe('alarm:state', this.onAlarmStateUpdate);
         this.$root.subscribe('alarm:delete', this.onAlarmDelete);
+        this.$root.subscribe('alarm:states-reset', this.onAlarmStatesReset);
       }
     },
     unmounted() {
       if (this.$root?.unsubscribe) {
         this.$root.unsubscribe('alarm:state', this.onAlarmStateUpdate);
         this.$root.unsubscribe('alarm:delete', this.onAlarmDelete);
+        this.$root.unsubscribe('alarm:states-reset', this.onAlarmStatesReset);
       }
     },
     methods: {
@@ -214,35 +248,51 @@ components.push({
           this.states = this.states.filter(s => s.alarmId !== alarmId);
         }
       },
-      async loadData() {
-        this.$root?.startLoading?.();
-        this.loading = true;
-        this.alarms = [];
-        this.states = [];
-        try {
-          const promises = [
-            this.getAlarms(),
-            this.getMetrics(),
-            this.getStates(),
-            this.getNodes(),
-          ];
-          if (this.$root.isLicensed(this.$root.FEAT_NTF)) {
-            promises.push(this.getDestinations(), this.getUsers());
+      onAlarmStatesReset(payload) {
+        const alarmId = payload?.alarmId;
+        if (!alarmId || !Array.isArray(this.states)) return;
+        this.states = this.states.filter(s => s.alarmId !== alarmId);
+      },
+      loadData() {
+        const promise = (async () => {
+          this.$root?.startLoading?.();
+          this.loading = true;
+          this.alarmsLoaded = false;
+          this.alarmsLoadError = null;
+          this.alarms = [];
+          this.states = [];
+          try {
+            const promises = [
+              this.getAlarms(),
+              this.getMetrics(),
+              this.getStates(),
+              this.getNodes(),
+            ];
+            if (this.$root.isLicensed(this.$root.FEAT_NTF)) {
+              promises.push(this.getDestinations(), this.getUsers());
+            }
+            await Promise.all(promises);
+          } finally {
+            this.loading = false;
+            this.$root?.stopLoading?.();
+            if (this.loadPromise === promise) {
+              this.loadPromise = null;
+            }
           }
-          await Promise.all(promises);
-        } finally {
-          this.loading = false;
-          this.$root?.stopLoading?.();
-        }
+        })();
+        this.loadPromise = promise;
+        return promise;
       },
       async getAlarms() {
         try {
           const res = await this.$root.papi.get('alarms');
           this.alarms = res && res.data ? res.data : (res || []);
+          this.alarmsLoaded = true;
           if (typeof this.$emit === 'function') {
             this.$emit('alarms-loaded', this.alarms);
           }
         } catch (error) {
+          this.alarmsLoadError = error;
           if (this.$root?.showError) {
             this.$root.showError(error);
           }
@@ -434,6 +484,94 @@ components.push({
           if (this.$root?.showError) {
             this.$root.showError(error);
           }
+        }
+      },
+      isAlarmNameUsed(name) {
+        const target = String(name ?? '').trim().toLowerCase();
+        return (this.alarms || []).some(a => typeof a?.name === 'string' && a.name.trim().toLowerCase() === target);
+      },
+      async showAddRecommended(returnFocus) {
+        this.recommendedReturnFocus = returnFocus || document.activeElement;
+        if (this.loadPromise) {
+          await this.loadPromise;
+        }
+        if (!this.alarmsLoaded) {
+          this.$root.showError(this.alarmsLoadError);
+          return;
+        }
+        this.recommendedFailures = [];
+        this.recommendedSelected = this.recommendedAlarms.filter(e => !e.used).map(e => e.index);
+        this.recommendedDialog = true;
+      },
+      restoreRecommendedFocus() {
+        const target = this.recommendedReturnFocus;
+        this.recommendedReturnFocus = null;
+        if (target?.isConnected && target !== document.body) {
+          target.focus();
+          return;
+        }
+        const fallback = document.getElementById('grid-add-alarm-button') || this.$el?.querySelector?.('[data-aid="alarms_table"]');
+        fallback?.focus();
+      },
+      selectedDuplicateNames() {
+        return this.recommendedAlarms
+          .filter(e => e.used && this.recommendedSelected.includes(e.index))
+          .map(e => e.alarm.name);
+      },
+      recommendedDescriptionIds(entry) {
+        const prefix = `alarms_recommended_${entry.index}`;
+        const ids = [`${prefix}_condition`, `${prefix}_severity`];
+        if (entry.used) {
+          ids.push(`${prefix}_exists`);
+        }
+        return ids.join(' ');
+      },
+      addRecommended() {
+        if (this.selectedDuplicateNames().length > 0) {
+          this.recommendedDuplicateDialog = true;
+          return;
+        }
+        this.importRecommended();
+      },
+      buildRecommendedPayload(recommendedAlarm) {
+        const { id, ...payload } = recommendedAlarm;
+        payload.threshold = payload.threshold === undefined || payload.threshold === null ? '' : String(payload.threshold);
+        payload.durationSeconds = Number(payload.durationSeconds) || 0;
+        payload.enabled = payload.enabled !== false;
+        return payload;
+      },
+      async importRecommended() {
+        const selected = this.recommendedAlarms.filter(e => this.recommendedSelected.includes(e.index));
+        const failed = [];
+        this.recommendedAddedMessage = '';
+        this.$root?.startLoading?.();
+        this.loading = true;
+        try {
+          for (const entry of selected) {
+            try {
+              await this.$root.papi.post('alarms', this.buildRecommendedPayload(entry.alarm));
+            } catch (error) {
+              this.$root.log(`Failed to add recommended alarm: ${error}`);
+              failed.push({ entry, reason: this.$root.localizeMessage(error) });
+            }
+          }
+        } finally {
+          this.loading = false;
+          this.$root?.stopLoading?.();
+        }
+        this.recommendedFailures = failed.map(f => ({ name: f.entry.alarm.name, reason: f.reason }));
+        this.recommendedSelected = failed.map(f => f.entry.index);
+        const addedCount = selected.length - failed.length;
+        if (addedCount > 0) {
+          this.recommendedAddedMessage = this.$root.replaceActionVar(this.i18n.alarmRecommendedAdded, 'count', String(addedCount));
+        }
+        this.recommendedDuplicateDialog = false;
+        if (failed.length === 0) {
+          this.recommendedDialog = false;
+        }
+        await this.loadData();
+        if (typeof this.$emit === 'function') {
+          this.$emit('alarm-saved');
         }
       },
       showDeleteAlarm(item) {

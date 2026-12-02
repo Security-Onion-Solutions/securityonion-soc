@@ -256,6 +256,10 @@ func (node *Node) IsManager() bool {
 	return node.Role == "so-standalone" || node.Role == "so-manager" || node.Role == "so-eval" || node.Role == "so-import" || node.Role == "so-managersearch"
 }
 
+func (node *Node) HasMonitorInterface() bool {
+	return node.Role == "so-eval" || node.Role == "so-standalone" || node.Role == "so-sensor" || node.Role == "so-heavynode"
+}
+
 type NodeStatus struct {
 	StatusCode int             `json:"status_code"`
 	Containers []ProcessStatus `json:"containers"`

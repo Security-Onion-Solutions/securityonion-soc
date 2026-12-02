@@ -749,6 +749,7 @@ $(document).ready(function () {
                   this.subscribe('notification', this.handleIncomingNotification);
                   this.subscribe('alarm:state', this.onAlarmStateUpdate);
                   this.subscribe('alarm:delete', this.onAlarmDelete);
+                  this.subscribe('alarm:states-reset', this.onAlarmStatesReset);
                   this.subscribe('import', (url) => {
                     if (url === 'no-changes') {
                       this.showInfo(this.i18n.gridMemberImportNoChanges);
@@ -1927,13 +1928,18 @@ $(document).ready(function () {
         },
         onAlarmDelete(payload) {
           const alarmId = typeof payload === 'string' ? payload : payload?.alarmId;
+          this.removeAlarmStates(alarmId, payload?.gridId);
+        },
+        onAlarmStatesReset(payload) {
+          this.removeAlarmStates(payload?.alarmId, payload?.gridId);
+        },
+        removeAlarmStates(alarmId, gridId) {
           if (!alarmId) return;
-          const gridId = typeof payload === 'object' && payload.gridId !== undefined && payload.gridId !== null ? payload.gridId : null;
           if (this.alarmStates && this.alarmStates.length > 0) {
             const initialLen = this.alarmStates.length;
             this.alarmStates = this.alarmStates.filter(s => {
               if (s.alarmId !== alarmId) return true;
-              if (gridId !== null && (s.gridId || LOCAL_GRID_ID) !== (gridId || LOCAL_GRID_ID)) return true;
+              if (gridId !== undefined && gridId !== null && (s.gridId || LOCAL_GRID_ID) !== (gridId || LOCAL_GRID_ID)) return true;
               return false;
             });
             if (this.alarmStates.length !== initialLen) {

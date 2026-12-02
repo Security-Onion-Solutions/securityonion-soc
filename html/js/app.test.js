@@ -2420,3 +2420,142 @@ test('takeClosedStopRequests returns and removes only the runs no longer in flig
   expect(requested).toEqual({ r2: 'Nightly' });
   expect(app.takeClosedStopRequests(requested, ['r2'])).toEqual([]);
 });
+
+test('alarm:states-reset is subscribed separately from alarm:delete', async () => {
+  app.socket = {};
+  app.subscriptions = [];
+  stubServerSettings({});
+  await app.loadServerSettings();
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm' },
+  ];
+
+  expect(app.subscriptions['alarm:states-reset']).toEqual([app.onAlarmStatesReset]);
+  expect(app.subscriptions['alarm:delete']).toEqual([app.onAlarmDelete]);
+
+  app.subscriptions['alarm:states-reset'][0].call(app, { alarmId: 'alarm-1' });
+
+  expect(app.alarmStates).toEqual([{ alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm' }]);
+  expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  expect(app.setFavicon).toHaveBeenCalledTimes(1);
+  expect(app.updateTitle).toHaveBeenCalledTimes(1);
+});
+
+test('onAlarmStatesReset clears only that alarm states and scopes by gridId', () => {
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+    { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ];
+
+  app.onAlarmStatesReset({ alarmId: 'alarm-1', gridId: '' });
+  expect(app.alarmStates).toEqual([
+    { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ]);
+  expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  expect(app.setFavicon).toHaveBeenCalledTimes(1);
+  expect(app.updateTitle).toHaveBeenCalledTimes(1);
+
+  app.onAlarmStatesReset({ alarmId: 'alarm-1' });
+  expect(app.alarmStates).toEqual([
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ]);
+  expect(app.updateStatus).toHaveBeenCalledTimes(2);
+  expect(app.setFavicon).toHaveBeenCalledTimes(2);
+  expect(app.updateTitle).toHaveBeenCalledTimes(2);
+});
+
+test('onAlarmStatesReset ignores bad payloads and untouched alarms', () => {
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ];
+
+  app.onAlarmStatesReset(null);
+  app.onAlarmStatesReset({});
+  app.onAlarmStatesReset({ gridId: 'subgrid1' });
+  app.onAlarmStatesReset({ alarmId: 'alarm-missing' });
+
+  expect(app.alarmStates).toHaveLength(1);
+  expect(app.updateStatus).not.toHaveBeenCalled();
+  expect(app.setFavicon).not.toHaveBeenCalled();
+  expect(app.updateTitle).not.toHaveBeenCalled();
+});
+
+describe('removeAlarmStates', () => {
+  const originalStates = () => [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+    { alarmId: 'alarm-1', nodeId: 'node-9', status: 'alarm' },
+    { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+    { alarmId: 'alarm-1', nodeId: 'node-3', status: 'alarm', gridId: 'subgrid2' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+  ];
+
+  beforeEach(() => {
+    app.updateStatus = jest.fn();
+    app.setFavicon = jest.fn();
+    app.updateTitle = jest.fn();
+    app.alarmStates = originalStates();
+  });
+
+  test('missing alarmId removes nothing', () => {
+    app.removeAlarmStates();
+    app.removeAlarmStates('');
+    app.removeAlarmStates(null, 'subgrid1');
+    expect(app.alarmStates).toEqual(originalStates());
+    expect(app.updateStatus).not.toHaveBeenCalled();
+  });
+
+  test('undefined or null gridId clears the alarm from every grid', () => {
+    app.removeAlarmStates('alarm-1');
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(1);
+
+    app.alarmStates = originalStates();
+    app.removeAlarmStates('alarm-1', null);
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test('empty gridId clears only the local grid', () => {
+    app.removeAlarmStates('alarm-1', '');
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+      { alarmId: 'alarm-1', nodeId: 'node-3', status: 'alarm', gridId: 'subgrid2' },
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('named gridId clears only that subgrid', () => {
+    app.removeAlarmStates('alarm-1', 'subgrid1');
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+      { alarmId: 'alarm-1', nodeId: 'node-9', status: 'alarm' },
+      { alarmId: 'alarm-1', nodeId: 'node-3', status: 'alarm', gridId: 'subgrid2' },
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('no-op when the alarm has no states on the target grid', () => {
+    app.removeAlarmStates('alarm-missing', 'subgrid1');
+    app.removeAlarmStates('alarm-2', 'subgrid2');
+    expect(app.alarmStates).toEqual(originalStates());
+    expect(app.updateStatus).not.toHaveBeenCalled();
+  });
+});

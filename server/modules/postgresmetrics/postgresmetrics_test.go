@@ -584,3 +584,143 @@ func TestPostgresMetrics_UpdateNodeMetrics_TrafficMonInDropsPps(t *testing.T) {
 	pm.UpdateNodeMetrics(context.Background(), other)
 	assert.Equal(t, 7.0, other.TrafficMonInDropsPps)
 }
+
+func newCachedPostgresMetrics() *PostgresMetrics {
+	pm := NewPostgresMetrics(server.NewFakeAuthorizedServer(make(map[string][]string)))
+	pm.Init(600000, 600)
+	pm.lastUpdate = time.Now()
+	return pm
+}
+
+func fillAllCacheMaps(pm *PostgresMetrics, host string) {
+	pm.raidStatus[host] = 0
+	pm.processStatus[host] = 0
+	pm.eventstoreStatus[host] = "green"
+	pm.osNeedsRestart[host] = 0
+	pm.osUptime[host] = 1
+	pm.diskTotalRootGB[host] = 1
+	pm.diskUsedRootPct[host] = 1
+	pm.diskTotalNsmGB[host] = 1
+	pm.diskUsedNsmPct[host] = 1
+	pm.cpuIdlePct[host] = 1
+	pm.memoryTotalGB[host] = 1
+	pm.memoryUsedPct[host] = 1
+	pm.swapTotalGB[host] = 1
+	pm.swapUsedPct[host] = 1
+	pm.pcapDays[host] = 1
+	pm.suriLossPct[host] = 1
+	pm.zeekLossPct[host] = 1
+	pm.captureLossPct[host] = 1
+	pm.suriRulesLoaded[host] = 1
+	pm.suriRulesFailed[host] = 1
+	pm.suriRulesReloadTime[host] = "now"
+	pm.suriRulesStatus[host] = "ok"
+	pm.redisQueueSize[host] = 1
+	pm.diskUsedElasticGB[host] = 1
+	pm.diskUsedInfluxDbGB[host] = 1
+	pm.highstateAgeSeconds[host] = 1
+	pm.fpsEnabled[host] = 0
+	pm.lksEnabled[host] = 0
+	pm.trafficMonInMbs[host] = 1
+	pm.trafficMonInDropsPps[host] = 1
+	pm.trafficManInMbs[host] = 1
+	pm.trafficManOutMbs[host] = 1
+	pm.load1m[host] = 1
+	pm.load5m[host] = 1
+	pm.load15m[host] = 1
+	pm.ioWaitPct[host] = 1
+}
+
+func TestPostgresMetrics_HasReported(t *testing.T) {
+	pm := newCachedPostgresMetrics()
+	pm.pcapDays["sensor1"] = 0.5
+	pm.cpuIdlePct["sensor1"] = 90
+	pm.cpuIdlePct["not-a-node"] = 90
+
+	sensor := &model.Node{Id: "sensor1", Role: "so-sensor"}
+	pm.UpdateNodeMetrics(context.Background(), sensor)
+	assert.True(t, pm.HasReported("sensor1", metricKeyPcapRetention))
+	assert.True(t, pm.HasReported("sensor1", metricKeyCpuUsed))
+	assert.False(t, pm.HasReported("sensor1", metricKeyDiskUsedNsm))
+	assert.False(t, pm.HasReported("sensor1", metricKeyRaidStatus))
+	assert.False(t, pm.HasReported("sensor1", metricKeyEventstoreStatus))
+
+	absent := &model.Node{Id: "absent", Role: "so-sensor"}
+	pm.UpdateNodeMetrics(context.Background(), absent)
+	assert.Empty(t, pm.reported["absent"])
+
+	_, recorded := pm.reported["not-a-node"]
+	assert.False(t, recorded)
+	assert.False(t, pm.HasReported("not-a-node", metricKeyCpuUsed))
+
+	pm.pcapDays = map[string]float64{}
+	pm.cpuIdlePct = map[string]float64{}
+	pm.UpdateNodeMetrics(context.Background(), sensor)
+	assert.True(t, pm.HasReported("sensor1", metricKeyPcapRetention))
+	assert.True(t, pm.HasReported("sensor1", metricKeyCpuUsed))
+}
+
+func TestPostgresMetrics_HasReported_StatusMaps(t *testing.T) {
+	pm := newCachedPostgresMetrics()
+	pm.raidStatus["node1"] = 1
+	pm.eventstoreStatus["node1"] = "red"
+
+	node1 := &model.Node{Id: "node1"}
+	node2 := &model.Node{Id: "node2"}
+	pm.UpdateNodeMetrics(context.Background(), node1)
+	pm.UpdateNodeMetrics(context.Background(), node2)
+
+	assert.True(t, pm.HasReported("node1", metricKeyRaidStatus))
+	assert.True(t, pm.HasReported("node1", metricKeyEventstoreStatus))
+	assert.False(t, pm.HasReported("node2", metricKeyRaidStatus))
+	assert.False(t, pm.HasReported("node2", metricKeyEventstoreStatus))
+	assert.Equal(t, model.NodeStatusUnknown, node2.RaidStatus)
+}
+
+func TestPostgresMetrics_HasReported_MonitorTraffic(t *testing.T) {
+	roles := map[string]bool{
+		"so-eval":       true,
+		"so-standalone": true,
+		"so-sensor":     true,
+		"so-heavynode":  true,
+		"so-manager":    false,
+		"so-searchnode": false,
+		"so-import":     false,
+		"so-idh":        false,
+	}
+	for role, expected := range roles {
+		pm := newCachedPostgresMetrics()
+		pm.trafficMonInMbs["host"] = 0
+		pm.trafficMonInDropsPps["host"] = 0
+		pm.trafficManInMbs["host"] = 10
+		pm.trafficManOutMbs["host"] = 10
+
+		node := &model.Node{Id: "host", Role: role}
+		pm.UpdateNodeMetrics(context.Background(), node)
+		assert.Equal(t, expected, pm.HasReported("host", metricKeyTrafficMonIn), role)
+		assert.Equal(t, expected, pm.HasReported("host", metricKeyTrafficMonDrops), role)
+		assert.True(t, pm.HasReported("host", metricKeyTrafficManIn), role)
+		assert.True(t, pm.HasReported("host", metricKeyTrafficManOut), role)
+	}
+}
+
+func TestPostgresMetrics_HasReported_EveryGatedMetric(t *testing.T) {
+	pm := newCachedPostgresMetrics()
+	fillAllCacheMaps(pm, "sensor1")
+
+	node := &model.Node{Id: "sensor1", Role: "so-sensor"}
+	pm.UpdateNodeMetrics(context.Background(), node)
+
+	for _, info := range defaultAlarmMetrics {
+		if info.Scope != model.AlarmMetricScopeNode {
+			continue
+		}
+		for _, key := range append([]string{""}, info.Keys...) {
+			_, found, reportedKey := ExtractMetricValue(node, info.Metric, key)
+			assert.True(t, found, info.Metric)
+			if reportedKey != "" {
+				assert.True(t, pm.HasReported(node.Id, reportedKey), "%s/%s", info.Metric, key)
+			}
+		}
+	}
+}

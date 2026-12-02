@@ -216,39 +216,46 @@ func (s *AlarmstoreImpl) UpdateAlarm(ctx context.Context, id string, alarm *mode
 		return nil, err
 	}
 
+	if err := s.replaceAlarm(ctx, alarm); err != nil {
+		return nil, err
+	}
+
+	// Wait for any evaluation in progress, so it can't write a state from the previous alarm after the reset.
+	// s.mu must not be held here, so alarm changes don't wait on a running evaluation.
+	s.evalMu.Lock()
+	defer s.evalMu.Unlock()
+
+	if dbStore := s.getDBStore(ctx); dbStore != nil {
+		if err := dbStore.DeleteAlarmStatesForAlarm(ctx, id); err != nil {
+			log.FromContext(ctx).WithError(err).WithField("alarmId", id).Warn("failed to reset alarm states after alarm update")
+		}
+	}
+	if alarm.Enabled {
+		s.broadcastAlarmStatesReset(id)
+	} else {
+		s.broadcastAlarmDelete(id)
+	}
+
+	return alarm, nil
+}
+
+func (s *AlarmstoreImpl) replaceAlarm(ctx context.Context, alarm *model.Alarm) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	alarms, err := s.loadAlarmsRaw(ctx)
 	if err != nil {
-		return nil, err
+		return err
 	}
 
-	foundIdx := -1
 	for idx, existing := range alarms {
-		if existing.ID == id {
-			foundIdx = idx
-			break
+		if existing.ID == alarm.ID {
+			alarms[idx] = *alarm
+			return s.saveAlarms(ctx, alarms)
 		}
 	}
 
-	if foundIdx == -1 {
-		return nil, ErrAlarmNotFound
-	}
-
-	alarms[foundIdx] = *alarm
-	if err := s.saveAlarms(ctx, alarms); err != nil {
-		return nil, err
-	}
-
-	if !alarm.Enabled {
-		if dbStore := s.getDBStore(ctx); dbStore != nil {
-			_ = dbStore.DeleteAlarmStatesForAlarm(ctx, id)
-		}
-		s.broadcastAlarmDelete(id)
-	}
-
-	return alarm, nil
+	return ErrAlarmNotFound
 }
 
 func (s *AlarmstoreImpl) DeleteAlarm(ctx context.Context, id string) error {
@@ -349,6 +356,11 @@ func (s *AlarmstoreImpl) EvaluateAlarms(ctx context.Context) error {
 		nodes = s.server.Datastore.GetNodes(ctx)
 	}
 
+	var pm *PostgresMetrics
+	if s.server != nil {
+		pm, _ = s.server.Metrics.(*PostgresMetrics)
+	}
+
 	now := time.Now().UTC()
 
 	for _, alarm := range alarms {
@@ -423,8 +435,16 @@ func (s *AlarmstoreImpl) EvaluateAlarms(ctx context.Context) error {
 					valStr = FormatMetricValue(maxVal, alarm.Threshold)
 				}
 			} else {
-				nodeVal, found := ExtractMetricValue(node, alarm.Metric, alarm.MetricKey)
+				nodeVal, found, reportedKey := ExtractMetricValue(node, alarm.Metric, alarm.MetricKey)
 				if !found {
+					continue
+				}
+				if pm != nil && reportedKey != "" && !pm.HasReported(node.Id, reportedKey) {
+					log.FromContext(ctx).WithFields(log.Fields{
+						"alarmId":            alarm.ID,
+						"nodeId":             node.Id,
+						"alarmSkipMetricKey": reportedKey,
+					}).Debug("skipping alarm evaluation for node that has not reported the metric")
 					continue
 				}
 				val = nodeVal
@@ -440,6 +460,12 @@ func (s *AlarmstoreImpl) EvaluateAlarms(ctx context.Context) error {
 					log.FromContext(ctx).WithError(err).WithField("alarmId", alarm.ID).WithField("nodeId", node.Id).Warn("failed to get alarm state from database; skipping evaluation cycle for node")
 					continue
 				}
+			}
+			if state != nil {
+				state.Metric = alarm.Metric
+				state.MetricKey = alarm.MetricKey
+				state.Operator = alarm.Operator
+				state.Threshold = alarm.Threshold
 			}
 
 			if breached {
@@ -595,6 +621,13 @@ func (s *AlarmstoreImpl) broadcastAlarmState(state *model.AlarmState) {
 		return
 	}
 	s.server.Host.Broadcast("alarm:state", "nodes", state)
+}
+
+func (s *AlarmstoreImpl) broadcastAlarmStatesReset(alarmID string) {
+	if alarmID == "" || s.server == nil || s.server.Host == nil {
+		return
+	}
+	s.server.Host.Broadcast("alarm:states-reset", "nodes", map[string]string{"alarmId": alarmID})
 }
 
 func (s *AlarmstoreImpl) broadcastAlarmDelete(alarmID string) {

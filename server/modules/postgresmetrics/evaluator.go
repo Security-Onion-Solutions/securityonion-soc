@@ -15,42 +15,76 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 )
 
+const (
+	metricKeyCpuUsed             = "cpu_used"
+	metricKeyMemoryUsed          = "memory_used"
+	metricKeyLoad1               = "load1"
+	metricKeyLoad5               = "load5"
+	metricKeyLoad15              = "load15"
+	metricKeySwapUsed            = "swap_used"
+	metricKeyIoWait              = "io_wait"
+	metricKeyDiskUsedRoot        = "disk_used_root"
+	metricKeyDiskUsedNsm         = "disk_used_nsm"
+	metricKeySystemUptime        = "system_uptime"
+	metricKeyElasticsearchSize   = "elasticsearch_size"
+	metricKeyInfluxdbSize        = "influxdb_size"
+	metricKeyRedisQueue          = "redis_queue"
+	metricKeyPcapRetention       = "pcap_retention"
+	metricKeySuricataLoss        = "suricata_loss"
+	metricKeyZeekLoss            = "zeek_loss"
+	metricKeyZeekCaptureLoss     = "zeek_capture_loss"
+	metricKeyTrafficManIn        = "traffic_man_in"
+	metricKeyTrafficManOut       = "traffic_man_out"
+	metricKeyTrafficMonIn        = "traffic_mon_in"
+	metricKeyTrafficMonDrops     = "traffic_mon_drops"
+	metricKeyRaidStatus          = "raidStatus"
+	metricKeyEventstoreStatus    = "eventstoreStatus"
+	metricKeyOsNeedsRestart      = "osNeedsRestart"
+	metricKeySuriRulesLoaded     = "suriRulesLoaded"
+	metricKeySuriRulesFailed     = "suriRulesFailed"
+	metricKeySuriRulesStatus     = "suriRulesStatus"
+	metricKeySuriRulesReloadTime = "suriRulesReloadTime"
+	metricKeyHighstateAge        = "highstateAgeSeconds"
+	metricKeyLksEnabled          = "lksEnabled"
+	metricKeyFpsEnabled          = "fpsEnabled"
+)
+
 var defaultAlarmMetrics = []model.AlarmMetricInfo{
-	{Metric: "cpu", TitleKey: "metricsCpuUsage", Keys: []string{"cpu_used"}, LabelKeys: []string{"cpuUsageAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "memory", TitleKey: "metricsMemUsage", Keys: []string{"memory_used"}, LabelKeys: []string{"memUsageAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "load", TitleKey: "metricsLoadAverage", Keys: []string{"load1", "load5", "load15"}, LabelKeys: []string{"metricsLoad1", "metricsLoad5", "metricsLoad15"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
-	{Metric: "swap", TitleKey: "swapUsage", Keys: []string{"swap_used"}, LabelKeys: []string{"swapUsage"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "io_wait", TitleKey: "metricsIoWait", Keys: []string{"io_wait"}, LabelKeys: []string{"metricsIoWait"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "disk", TitleKey: "metricsDiskUsage", Keys: []string{"disk_used_root", "disk_used_nsm"}, LabelKeys: []string{"diskUsageRootAbbr", "diskUsageNsmAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "system_uptime", TitleKey: "metricsSystemUptime", Keys: []string{"system_uptime"}, LabelKeys: []string{"metricsUptimeDays"}, Type: model.AlarmMetricTypeNumeric, Units: "seconds", Scope: model.AlarmMetricScopeNode},
-	{Metric: "elasticsearch_size", TitleKey: "metricsElasticsearchSize", Keys: []string{"elasticsearch_size"}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
-	{Metric: "influxdb_size", TitleKey: "diskUsageInfluxDb", Keys: []string{"influxdb_size"}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
-	{Metric: "redis_queue", TitleKey: "metricsRedisQueue", Keys: []string{"redis_queue"}, LabelKeys: []string{"metricsQueueSize"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
-	{Metric: "pcap_retention", TitleKey: "metricsPcapRetention", Keys: []string{"pcap_retention"}, LabelKeys: []string{"metricsRetentionDays"}, Type: model.AlarmMetricTypeNumeric, Units: "days", Scope: model.AlarmMetricScopeNode},
+	{Metric: "cpu", TitleKey: "metricsCpuUsage", Keys: []string{metricKeyCpuUsed}, LabelKeys: []string{"cpuUsageAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "memory", TitleKey: "metricsMemUsage", Keys: []string{metricKeyMemoryUsed}, LabelKeys: []string{"memUsageAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "load", TitleKey: "metricsLoadAverage", Keys: []string{metricKeyLoad1, metricKeyLoad5, metricKeyLoad15}, LabelKeys: []string{"metricsLoad1", "metricsLoad5", "metricsLoad15"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
+	{Metric: "swap", TitleKey: "swapUsage", Keys: []string{metricKeySwapUsed}, LabelKeys: []string{"swapUsage"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "io_wait", TitleKey: "metricsIoWait", Keys: []string{metricKeyIoWait}, LabelKeys: []string{"metricsIoWait"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "disk", TitleKey: "metricsDiskUsage", Keys: []string{metricKeyDiskUsedRoot, metricKeyDiskUsedNsm}, LabelKeys: []string{"diskUsageRootAbbr", "diskUsageNsmAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "system_uptime", TitleKey: "metricsSystemUptime", Keys: []string{metricKeySystemUptime}, LabelKeys: []string{"metricsUptimeDays"}, Type: model.AlarmMetricTypeNumeric, Units: "seconds", Scope: model.AlarmMetricScopeNode},
+	{Metric: "elasticsearch_size", TitleKey: "metricsElasticsearchSize", Keys: []string{metricKeyElasticsearchSize}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
+	{Metric: "influxdb_size", TitleKey: "diskUsageInfluxDb", Keys: []string{metricKeyInfluxdbSize}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
+	{Metric: "redis_queue", TitleKey: "metricsRedisQueue", Keys: []string{metricKeyRedisQueue}, LabelKeys: []string{"metricsQueueSize"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
+	{Metric: "pcap_retention", TitleKey: "metricsPcapRetention", Keys: []string{metricKeyPcapRetention}, LabelKeys: []string{"metricsRetentionDays"}, Type: model.AlarmMetricTypeNumeric, Units: "days", Scope: model.AlarmMetricScopeNode},
 	{Metric: "eps", TitleKey: "eps", Keys: []string{"consumption_eps", "production_eps"}, LabelKeys: []string{"metricsConsumptionEps", "metricsProductionEps"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
 	{Metric: "failed_events", TitleKey: "failedEvents", Keys: []string{"failed_events"}, LabelKeys: []string{"failedEvents"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
-	{Metric: "loss", TitleKey: "metricsLoss", Keys: []string{"suricata_loss", "zeek_loss"}, LabelKeys: []string{"suricataLoss", "zeekLoss"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "capture_loss", TitleKey: "metricsCaptureLoss", Keys: []string{"zeek_capture_loss"}, LabelKeys: []string{"metricsLoss"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
-	{Metric: "net", TitleKey: "metricsNetTraffic", Keys: []string{"traffic_man_in", "traffic_man_out", "traffic_mon_in"}, LabelKeys: []string{"metricsTrafficManIn", "metricsTrafficManOut", "metricsTrafficMonIn"}, Type: model.AlarmMetricTypeNumeric, Units: "mbs", Scope: model.AlarmMetricScopeNode},
-	{Metric: "net_drops", TitleKey: "metricsMonitorDrops", Keys: []string{"traffic_mon_drops"}, LabelKeys: []string{"metricsDrops"}, Type: model.AlarmMetricTypeNumeric, Units: "pps", Scope: model.AlarmMetricScopeNode},
+	{Metric: "loss", TitleKey: "metricsLoss", Keys: []string{metricKeySuricataLoss, metricKeyZeekLoss}, LabelKeys: []string{"suricataLoss", "zeekLoss"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "capture_loss", TitleKey: "metricsCaptureLoss", Keys: []string{metricKeyZeekCaptureLoss}, LabelKeys: []string{"metricsLoss"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
+	{Metric: "net", TitleKey: "metricsNetTraffic", Keys: []string{metricKeyTrafficManIn, metricKeyTrafficManOut, metricKeyTrafficMonIn}, LabelKeys: []string{"metricsTrafficManIn", "metricsTrafficManOut", "metricsTrafficMonIn"}, Type: model.AlarmMetricTypeNumeric, Units: "mbs", Scope: model.AlarmMetricScopeNode},
+	{Metric: "net_drops", TitleKey: "metricsMonitorDrops", Keys: []string{metricKeyTrafficMonDrops}, LabelKeys: []string{"metricsDrops"}, Type: model.AlarmMetricTypeNumeric, Units: "pps", Scope: model.AlarmMetricScopeNode},
 	{Metric: "container_cpu", TitleKey: "metricsContainerCpu", Keys: []string{"container_cpu"}, LabelKeys: []string{"metricsCpuPct"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeContainer},
 	{Metric: "container_mem", TitleKey: "metricsContainerMem", Keys: []string{"container_mem"}, LabelKeys: []string{"metricsMemPct"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeContainer},
 	{Metric: "container_net_in", TitleKey: "metricsContainerNetIn", Keys: []string{"container_net_in"}, LabelKeys: []string{"metricsTrafficMonIn"}, Type: model.AlarmMetricTypeNumeric, Units: "bits", Scope: model.AlarmMetricScopeContainer},
 	{Metric: "container_uptime", TitleKey: "metricsContainerUptime", Keys: []string{"container_uptime"}, LabelKeys: []string{"metricsUptime"}, Type: model.AlarmMetricTypeNumeric, Units: "seconds", Scope: model.AlarmMetricScopeContainer},
 	{Metric: "node_status", TitleKey: "nodeStatus", Keys: []string{"status"}, LabelKeys: []string{"status"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
 	{Metric: "connection_status", TitleKey: "nodeStatusConnection", Keys: []string{"connectionStatus"}, LabelKeys: []string{"connectionStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
-	{Metric: "raid_status", TitleKey: "nodeStatusRaid", Keys: []string{"raidStatus"}, LabelKeys: []string{"raidStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
+	{Metric: "raid_status", TitleKey: "nodeStatusRaid", Keys: []string{metricKeyRaidStatus}, LabelKeys: []string{"raidStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
 	{Metric: "process_status", TitleKey: "nodeStatusProcess", Keys: []string{"processStatus"}, LabelKeys: []string{"processStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
-	{Metric: "eventstore_status", TitleKey: "eventstoreStatus", Keys: []string{"eventstoreStatus"}, LabelKeys: []string{"eventstoreStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
-	{Metric: "os_needs_restart", TitleKey: "restartRequired", Keys: []string{"osNeedsRestart"}, LabelKeys: []string{"restartRequired"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
-	{Metric: "suri_rules_loaded", TitleKey: "suriRulesLoaded", Keys: []string{"suriRulesLoaded"}, LabelKeys: []string{"suriRulesLoaded"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
-	{Metric: "suri_rules_failed", TitleKey: "suriRulesFailed", Keys: []string{"suriRulesFailed"}, LabelKeys: []string{"suriRulesFailed"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
-	{Metric: "suri_rules_status", TitleKey: "suriRulesStatus", Keys: []string{"suriRulesStatus"}, LabelKeys: []string{"suriRulesStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
-	{Metric: "suri_rules_reload_time", TitleKey: "suriRulesReloadTime", Keys: []string{"suriRulesReloadTime"}, LabelKeys: []string{"suriRulesReloadTime"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
-	{Metric: "highstate_age", TitleKey: "lastHighstate", Keys: []string{"highstateAgeSeconds"}, LabelKeys: []string{"lastHighstate"}, Type: model.AlarmMetricTypeNumeric, Units: "seconds", Scope: model.AlarmMetricScopeNode},
+	{Metric: "eventstore_status", TitleKey: "eventstoreStatus", Keys: []string{metricKeyEventstoreStatus}, LabelKeys: []string{"eventstoreStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
+	{Metric: "os_needs_restart", TitleKey: "restartRequired", Keys: []string{metricKeyOsNeedsRestart}, LabelKeys: []string{"restartRequired"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
+	{Metric: "suri_rules_loaded", TitleKey: "suriRulesLoaded", Keys: []string{metricKeySuriRulesLoaded}, LabelKeys: []string{"suriRulesLoaded"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
+	{Metric: "suri_rules_failed", TitleKey: "suriRulesFailed", Keys: []string{metricKeySuriRulesFailed}, LabelKeys: []string{"suriRulesFailed"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
+	{Metric: "suri_rules_status", TitleKey: "suriRulesStatus", Keys: []string{metricKeySuriRulesStatus}, LabelKeys: []string{"suriRulesStatus"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
+	{Metric: "suri_rules_reload_time", TitleKey: "suriRulesReloadTime", Keys: []string{metricKeySuriRulesReloadTime}, LabelKeys: []string{"suriRulesReloadTime"}, Type: model.AlarmMetricTypeString, Scope: model.AlarmMetricScopeNode},
+	{Metric: "highstate_age", TitleKey: "lastHighstate", Keys: []string{metricKeyHighstateAge}, LabelKeys: []string{"lastHighstate"}, Type: model.AlarmMetricTypeNumeric, Units: "seconds", Scope: model.AlarmMetricScopeNode},
 	{Metric: "gmd_enabled", TitleKey: "gmd", Keys: []string{"gmdEnabled"}, LabelKeys: []string{"gmd"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
-	{Metric: "lks_enabled", TitleKey: "lks", Keys: []string{"lksEnabled"}, LabelKeys: []string{"lks"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
-	{Metric: "fps_enabled", TitleKey: "fps", Keys: []string{"fpsEnabled"}, LabelKeys: []string{"fps"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
+	{Metric: "lks_enabled", TitleKey: "lks", Keys: []string{metricKeyLksEnabled}, LabelKeys: []string{"lks"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
+	{Metric: "fps_enabled", TitleKey: "fps", Keys: []string{metricKeyFpsEnabled}, LabelKeys: []string{"fps"}, Type: model.AlarmMetricTypeBool, Scope: model.AlarmMetricScopeNode},
 }
 
 // DefaultAlarmMetrics returns available grid metric metadata for alarm configurations.
@@ -274,98 +308,100 @@ func EvaluateCondition(op string, thresholdStr string, actualVal any) bool {
 	}
 }
 
-// ExtractMetricValue extracts the metric value from a Node model struct.
-func ExtractMetricValue(node *model.Node, metric, key string) (any, bool) {
+// ExtractMetricValue extracts the metric value from a Node model struct, along with the
+// key UpdateNodeMetrics records when it copies that value from Telegraf data. The key is
+// empty for values that are always evaluated.
+func ExtractMetricValue(node *model.Node, metric, key string) (any, bool, string) {
 	if node == nil {
-		return nil, false
+		return nil, false, ""
 	}
 	switch metric {
 	case "cpu":
-		return node.CpuUsedPct, true
+		return node.CpuUsedPct, true, metricKeyCpuUsed
 	case "memory":
-		return node.MemoryUsedPct, true
+		return node.MemoryUsedPct, true, metricKeyMemoryUsed
 	case "load":
 		switch key {
-		case "load5":
-			return node.Load5m, true
-		case "load15":
-			return node.Load15m, true
+		case metricKeyLoad5:
+			return node.Load5m, true, metricKeyLoad5
+		case metricKeyLoad15:
+			return node.Load15m, true, metricKeyLoad15
 		default:
-			return node.Load1m, true
+			return node.Load1m, true, metricKeyLoad1
 		}
 	case "swap":
-		return node.SwapUsedPct, true
+		return node.SwapUsedPct, true, metricKeySwapUsed
 	case "io_wait":
-		return node.IoWaitPct, true
+		return node.IoWaitPct, true, metricKeyIoWait
 	case "disk":
-		if key == "disk_used_nsm" {
-			return node.DiskUsedNsmPct, true
+		if key == metricKeyDiskUsedNsm {
+			return node.DiskUsedNsmPct, true, metricKeyDiskUsedNsm
 		}
-		return node.DiskUsedRootPct, true
+		return node.DiskUsedRootPct, true, metricKeyDiskUsedRoot
 	case "system_uptime":
-		return float64(node.OsUptimeSeconds), true
+		return float64(node.OsUptimeSeconds), true, metricKeySystemUptime
 	case "elasticsearch_size":
-		return node.DiskUsedElasticGB, true
+		return node.DiskUsedElasticGB, true, metricKeyElasticsearchSize
 	case "influxdb_size":
-		return node.DiskUsedInfluxDbGB, true
+		return node.DiskUsedInfluxDbGB, true, metricKeyInfluxdbSize
 	case "redis_queue":
-		return float64(node.RedisQueueSize), true
+		return float64(node.RedisQueueSize), true, metricKeyRedisQueue
 	case "pcap_retention":
-		return node.PcapDays, true
+		return node.PcapDays, true, metricKeyPcapRetention
 	case "eps":
 		if key == "production_eps" {
-			return float64(node.ProductionEps), true
+			return float64(node.ProductionEps), true, ""
 		}
-		return float64(node.ConsumptionEps), true
+		return float64(node.ConsumptionEps), true, ""
 	case "failed_events":
-		return float64(node.FailedEvents), true
+		return float64(node.FailedEvents), true, ""
 	case "loss":
-		if key == "zeek_loss" {
-			return node.ZeekLossPct, true
+		if key == metricKeyZeekLoss {
+			return node.ZeekLossPct, true, metricKeyZeekLoss
 		}
-		return node.SuriLossPct, true
+		return node.SuriLossPct, true, metricKeySuricataLoss
 	case "capture_loss":
-		return node.CaptureLossPct, true
+		return node.CaptureLossPct, true, metricKeyZeekCaptureLoss
 	case "net":
 		switch key {
-		case "traffic_man_in":
-			return node.TrafficManInMbs, true
-		case "traffic_man_out":
-			return node.TrafficManOutMbs, true
+		case metricKeyTrafficManIn:
+			return node.TrafficManInMbs, true, metricKeyTrafficManIn
+		case metricKeyTrafficManOut:
+			return node.TrafficManOutMbs, true, metricKeyTrafficManOut
 		default:
-			return node.TrafficMonInMbs, true
+			return node.TrafficMonInMbs, true, metricKeyTrafficMonIn
 		}
 	case "net_drops":
-		return node.TrafficMonInDropsPps, true
+		return node.TrafficMonInDropsPps, true, metricKeyTrafficMonDrops
 	case "node_status":
-		return node.Status, true
+		return node.Status, true, ""
 	case "connection_status":
-		return node.ConnectionStatus, true
+		return node.ConnectionStatus, true, ""
 	case "raid_status":
-		return node.RaidStatus, true
+		return node.RaidStatus, true, metricKeyRaidStatus
 	case "process_status":
-		return node.ProcessStatus, true
+		return node.ProcessStatus, true, ""
 	case "eventstore_status":
-		return node.EventstoreStatus, true
+		return node.EventstoreStatus, true, metricKeyEventstoreStatus
 	case "os_needs_restart":
-		return node.OsNeedsRestart == 1, true
+		return node.OsNeedsRestart == 1, true, metricKeyOsNeedsRestart
 	case "suri_rules_loaded":
-		return float64(node.SuriRulesLoaded), true
+		return float64(node.SuriRulesLoaded), true, metricKeySuriRulesLoaded
 	case "suri_rules_failed":
-		return float64(node.SuriRulesFailed), true
+		return float64(node.SuriRulesFailed), true, metricKeySuriRulesFailed
 	case "suri_rules_status":
-		return node.SuriRulesStatus, true
+		return node.SuriRulesStatus, true, metricKeySuriRulesStatus
 	case "suri_rules_reload_time":
-		return node.SuriRulesReloadTime, true
+		return node.SuriRulesReloadTime, true, metricKeySuriRulesReloadTime
 	case "highstate_age":
-		return float64(node.HighstateAgeSeconds), true
+		return float64(node.HighstateAgeSeconds), true, metricKeyHighstateAge
 	case "gmd_enabled":
-		return node.GmdEnabled == 1, true
+		return node.GmdEnabled == 1, true, ""
 	case "lks_enabled":
-		return node.LksEnabled == 1, true
+		return node.LksEnabled == 1, true, metricKeyLksEnabled
 	case "fps_enabled":
-		return node.FpsEnabled == 1, true
+		return node.FpsEnabled == 1, true, metricKeyFpsEnabled
 	default:
-		return nil, false
+		return nil, false, ""
 	}
 }
