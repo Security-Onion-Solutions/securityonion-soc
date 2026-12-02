@@ -371,7 +371,7 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 		},
 		"DetectionEngineer": {
 			Name:          "DetectionEngineer",
-			AllowedSkills: []string{"Detections", "Tuning", "Hunt"},
+			AllowedSkills: []string{"Detections", "ManageDetections", "Hunt"},
 			CanDelegateTo: []string{},
 			Prompt:        prompts["prompt_agent_engineer"],
 			Description: "Manages detections and their overrides. " +
@@ -403,25 +403,34 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 			Tools:            []string{"query_detections"},
 			AdditionalPrompt: prompts["prompt_skill_detections"],
 		},
-		"Tuning": {
-			Name:             "Tuning",
+		"ManageDetections": {
+			Name:             "ManageDetections",
 			Tools:            []string{"add_overrides", "create_detection", "toggle_detections", "update_detection_content", "update_overrides"},
-			AdditionalPrompt: prompts["prompt_skill_tuning"],
+			AdditionalPrompt: prompts["prompt_skill_manage_detections"],
 		},
 		"Reports": {
 			Name:             "Reports",
-			Tools:            []string{"query_reports", "update_custom_report"},
+			Tools:            []string{"query_reports"},
 			AdditionalPrompt: prompts["prompt_skill_reports"],
+		},
+		"ManageReports": {
+			Name:  "ManageReports",
+			Tools: []string{"update_custom_report"},
 		},
 		"Notify": {
 			Name:             "Notify",
 			Tools:            []string{"send_notification", "list_destinations", "query_notifications"},
 			AdditionalPrompt: prompts["prompt_skill_notify"],
 		},
-		"Schedule": {
-			Name:             "Schedule",
-			Tools:            []string{"list_schedules", "create_schedule"},
-			AdditionalPrompt: prompts["prompt_skill_schedule"],
+		"Schedules": {
+			Name:             "Schedules",
+			Tools:            []string{"list_schedules"},
+			AdditionalPrompt: prompts["prompt_skill_schedules"],
+		},
+		"ManageSchedules": {
+			Name:             "ManageSchedules",
+			Tools:            []string{"create_schedule"},
+			AdditionalPrompt: prompts["prompt_skill_manage_schedules"],
 		},
 		// The alert triage prompt says when to call it.
 		"Assess": {

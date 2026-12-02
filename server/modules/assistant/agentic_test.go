@@ -298,11 +298,11 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 	assert.Empty(t, ac.agents["DetectionEngineer"].CanDelegateTo)
 	assert.Equal(t, []string{"DetectionEngineer"}, ac.agents["AlertTriage"].CanDelegateTo)
 
-	// Skill wiring is a permission boundary: Tuning (the write skill) is
+	// Skill wiring is a permission boundary: ManageDetections (the write skill) is
 	// Engineer-only, and the Orchestrator holds no skills.
 	assert.ElementsMatch(t, []string{"Hunt", "Playbooks", "Respond", "Notify"}, ac.agents["Investigator"].AllowedSkills)
 	assert.Contains(t, ac.agents["Investigator"].Description, "Sends or reads notifications when the analyst asks; objectives must relay that request verbatim.")
-	assert.ElementsMatch(t, []string{"Detections", "Tuning", "Hunt"}, ac.agents["DetectionEngineer"].AllowedSkills)
+	assert.ElementsMatch(t, []string{"Detections", "ManageDetections", "Hunt"}, ac.agents["DetectionEngineer"].AllowedSkills)
 	// Triage runs unattended, so it cannot respond to alerts; it records its assessment through
 	// Assess and sends its own notification through Notify.
 	assert.ElementsMatch(t, []string{"Hunt", "Playbooks", "Assess", "Notify"}, ac.agents["AlertTriage"].AllowedSkills)
@@ -324,12 +324,24 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{"list_schedules", "create_schedule"}, ac.SkillLibrary["Schedule"].Tools)
-	assert.True(t, ac.SkillLibrary["Schedule"].IsSystem)
-	assert.True(t, ac.SkillLibrary["Schedule"].Enabled)
-	assert.Contains(t, ac.builtinSkills, "Schedule")
-	for name, agent := range ac.agents {
-		assert.NotContains(t, agent.AllowedSkills, "Schedule", name)
+	// Configuration writes live in their own Manage skills, apart from the reads.
+	assert.Equal(t, []string{"query_detections"}, ac.SkillLibrary["Detections"].Tools)
+	assert.ElementsMatch(t, []string{"add_overrides", "create_detection", "toggle_detections", "update_detection_content", "update_overrides"}, ac.SkillLibrary["ManageDetections"].Tools)
+	assert.Equal(t, []string{"query_reports"}, ac.SkillLibrary["Reports"].Tools)
+	assert.Equal(t, []string{"update_custom_report"}, ac.SkillLibrary["ManageReports"].Tools)
+	assert.Equal(t, []string{"list_schedules"}, ac.SkillLibrary["Schedules"].Tools)
+	assert.Equal(t, []string{"create_schedule"}, ac.SkillLibrary["ManageSchedules"].Tools)
+	assert.NotContains(t, ac.SkillLibrary, "Tuning")
+	assert.NotContains(t, ac.SkillLibrary, "Schedule")
+
+	// No built-in agent holds the report or schedule skills.
+	for _, skill := range []string{"Reports", "ManageReports", "Schedules", "ManageSchedules"} {
+		assert.True(t, ac.SkillLibrary[skill].IsSystem, skill)
+		assert.True(t, ac.SkillLibrary[skill].Enabled, skill)
+		assert.Contains(t, ac.builtinSkills, skill)
+		for name, agent := range ac.agents {
+			assert.NotContains(t, agent.AllowedSkills, skill, name)
+		}
 	}
 
 	// Older stored overrides get the built-in tools and skills back on load.
