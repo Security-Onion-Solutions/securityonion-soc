@@ -51,8 +51,10 @@ components.push({
         recommendedDialog: false,
         recommendedSelected: [],
         recommendedDuplicateDialog: false,
-        recommendedFailedNames: [],
+        recommendedFailures: [],
+        recommendedAddedMessage: '',
         recommendedReturnFocus: null,
+        alarmsLoadError: null,
         form: {
           isEdit: false,
           valid: false,
@@ -256,6 +258,7 @@ components.push({
           this.$root?.startLoading?.();
           this.loading = true;
           this.alarmsLoaded = false;
+          this.alarmsLoadError = null;
           this.alarms = [];
           this.states = [];
           try {
@@ -289,6 +292,7 @@ components.push({
             this.$emit('alarms-loaded', this.alarms);
           }
         } catch (error) {
+          this.alarmsLoadError = error;
           if (this.$root?.showError) {
             this.$root.showError(error);
           }
@@ -491,8 +495,11 @@ components.push({
         if (this.loadPromise) {
           await this.loadPromise;
         }
-        if (!this.alarmsLoaded) return;
-        this.recommendedFailedNames = [];
+        if (!this.alarmsLoaded) {
+          this.$root.showError(this.alarmsLoadError);
+          return;
+        }
+        this.recommendedFailures = [];
         this.recommendedSelected = this.recommendedAlarms.filter(e => !e.used).map(e => e.index);
         this.recommendedDialog = true;
       },
@@ -528,7 +535,7 @@ components.push({
       },
       buildRecommendedPayload(recommendedAlarm) {
         const { id, ...payload } = recommendedAlarm;
-        payload.threshold = String(payload.threshold);
+        payload.threshold = payload.threshold === undefined || payload.threshold === null ? '' : String(payload.threshold);
         payload.durationSeconds = Number(payload.durationSeconds) || 0;
         payload.enabled = payload.enabled !== false;
         return payload;
@@ -536,6 +543,7 @@ components.push({
       async importRecommended() {
         const selected = this.recommendedAlarms.filter(e => this.recommendedSelected.includes(e.index));
         const failed = [];
+        this.recommendedAddedMessage = '';
         this.$root?.startLoading?.();
         this.loading = true;
         try {
@@ -544,15 +552,19 @@ components.push({
               await this.$root.papi.post('alarms', this.buildRecommendedPayload(entry.alarm));
             } catch (error) {
               this.$root.log(`Failed to add recommended alarm: ${error}`);
-              failed.push(entry);
+              failed.push({ entry, reason: this.$root.localizeMessage(error) });
             }
           }
         } finally {
           this.loading = false;
           this.$root?.stopLoading?.();
         }
-        this.recommendedFailedNames = failed.map(e => e.alarm.name);
-        this.recommendedSelected = failed.map(e => e.index);
+        this.recommendedFailures = failed.map(f => ({ name: f.entry.alarm.name, reason: f.reason }));
+        this.recommendedSelected = failed.map(f => f.entry.index);
+        const addedCount = selected.length - failed.length;
+        if (addedCount > 0) {
+          this.recommendedAddedMessage = this.$root.replaceActionVar(this.i18n.alarmRecommendedAdded, 'count', String(addedCount));
+        }
         this.recommendedDuplicateDialog = false;
         if (failed.length === 0) {
           this.recommendedDialog = false;

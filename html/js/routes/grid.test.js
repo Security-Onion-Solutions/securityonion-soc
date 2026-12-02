@@ -750,10 +750,48 @@ test('showRecommendedAlarmsButton requires an admin, alarms enabled and recommen
 	expect(comp.showRecommendedAlarmsButton()).toBe(false);
 	comp.$root.parameters = { grid: {} };
 	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: '   ' }] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: 42 }] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [null] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{}] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: 'not-a-list' } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: '  ' }, { name: 'CPU' }] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(true);
 
 	comp.$root.parameters = originalParameters;
 	comp.isUserAdmin = originalIsUserAdmin;
 	comp.alarmsEnabled = originalAlarmsEnabled;
+});
+
+test('onAlarmSaved clears the saved alarm attention states for the selected subgrid', () => {
+	const originalSelectedGridId = comp.$root.selectedGridId;
+	comp.$root.selectedGridId = 'subgrid-1';
+	comp.$root.onAlarmStatesReset = jest.fn();
+
+	comp.onAlarmSaved({ id: 'a1' });
+	expect(comp.$root.onAlarmStatesReset).toHaveBeenCalledTimes(1);
+	expect(comp.$root.onAlarmStatesReset).toHaveBeenCalledWith({ alarmId: 'a1', gridId: 'subgrid-1' });
+
+	comp.onAlarmSaved();
+	comp.onAlarmSaved({ name: 'new alarm' });
+	comp.$root.selectedGridId = '';
+	comp.onAlarmSaved({ id: 'a1' });
+	expect(comp.$root.onAlarmStatesReset).toHaveBeenCalledTimes(1);
+
+	comp.$root.selectedGridId = originalSelectedGridId;
+});
+
+test('grid template wires alarm-saved beside alarm-deleted on the alarms manager', () => {
+	const fs = require('fs');
+	const path = require('path');
+	const html = fs.readFileSync(path.join(__dirname, '../../pages/grid.html'), 'utf8');
+
+	expect(html).toContain('@alarm-saved="onAlarmSaved" @alarm-deleted="onAlarmDeleted"');
 });
 
 test('grid template wires the recommended alarms button', () => {

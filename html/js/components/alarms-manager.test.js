@@ -606,7 +606,8 @@ describe('recommended alarms', () => {
     comp.recommendedDialog = false;
     comp.recommendedDuplicateDialog = false;
     comp.recommendedSelected = [];
-    comp.recommendedFailedNames = [];
+    comp.recommendedFailures = [];
+    comp.recommendedAddedMessage = '';
     comp.recommendedReturnFocus = null;
     comp.$el = undefined;
     comp.$emit = jest.fn();
@@ -665,11 +666,11 @@ describe('recommended alarms', () => {
 
   test('showAddRecommended ticks only unused names', async () => {
     comp.alarms = [{ id: 'a', name: 'NSM Disk Usage' }];
-    comp.recommendedFailedNames = ['old'];
+    comp.recommendedFailures = [{ name: 'old', reason: 'boom' }];
     await comp.showAddRecommended();
     expect(comp.recommendedDialog).toBe(true);
     expect(comp.recommendedSelected).toEqual([0, 2]);
-    expect(comp.recommendedFailedNames).toEqual([]);
+    expect(comp.recommendedFailures).toEqual([]);
   });
 
   test('showAddRecommended waits for an in-flight load', async () => {
@@ -697,17 +698,27 @@ describe('recommended alarms', () => {
   test('a failed alarm load hides the empty state button and blocks showAddRecommended', async () => {
     comp.$root.isLicensed = jest.fn(() => false);
     comp.$root.showError = jest.fn();
+    const loadFailure = new Error('fail');
     comp.$root.papi.get = jest.fn((path) => {
       if (path === 'alarms') {
-        return Promise.reject(new Error('fail'));
+        return Promise.reject(loadFailure);
       }
       return Promise.resolve({ data: [] });
     });
 
-    await comp.loadData();
+    comp.alarmsLoadError = new Error('stale');
+    const load = comp.loadData();
+    expect(comp.alarmsLoadError).toBeNull();
+    await load;
+
     expect(comp.alarmsLoaded).toBe(false);
+    expect(comp.alarmsLoadError).toBe(loadFailure);
+
+    comp.$root.showError.mockClear();
     await comp.showAddRecommended();
     expect(comp.recommendedDialog).toBe(false);
+    expect(comp.$root.showError).toHaveBeenCalledTimes(1);
+    expect(comp.$root.showError).toHaveBeenCalledWith(loadFailure);
 
     const fs = require('fs');
     const path = require('path');
@@ -738,6 +749,11 @@ describe('recommended alarms', () => {
 
     expect(comp.buildRecommendedPayload({ name: 'Disk', threshold: '1', enabled: false }).enabled).toBe(false);
     expect(comp.buildRecommendedPayload({ name: 'Disk', threshold: '1', durationSeconds: 'abc' }).durationSeconds).toBe(0);
+
+    expect(comp.buildRecommendedPayload({ id: 'x', name: 'Disk', metric: 'cpu' }).threshold).toBe('');
+    expect(comp.buildRecommendedPayload({ name: 'Disk', threshold: null }).threshold).toBe('');
+    expect(comp.buildRecommendedPayload({ name: 'Disk', threshold: 'true' }).threshold).toBe('true');
+    expect(comp.buildRecommendedPayload({ id: 'x', name: 'Disk' })).not.toHaveProperty('id');
   });
 
   test('recommendedDescriptionIds names the condition, severity and exists chip', () => {
@@ -749,10 +765,12 @@ describe('recommended alarms', () => {
     comp.$root.parameters = { grid: { recommendedAlarms: [{ ...recommended[0], id: 'should-drop' }, recommended[1], recommended[2]] } };
     comp.$root.startLoading = jest.fn();
     comp.$root.stopLoading = jest.fn();
+    comp.$root.replaceActionVar = jest.fn((content, varName, value) => `${varName}=${value}`);
     comp.$root.papi.post = jest.fn().mockResolvedValue({});
     comp.loadData = jest.fn().mockResolvedValue();
     comp.recommendedDialog = true;
     comp.recommendedSelected = [0, 2];
+    comp.recommendedAddedMessage = 'stale';
 
     await comp.importRecommended();
 
@@ -764,19 +782,24 @@ describe('recommended alarms', () => {
     expect(comp.$root.stopLoading).toHaveBeenCalled();
     expect(comp.loading).toBe(false);
     expect(comp.recommendedDialog).toBe(false);
-    expect(comp.recommendedFailedNames).toEqual([]);
+    expect(comp.recommendedFailures).toEqual([]);
+    expect(comp.$root.replaceActionVar).toHaveBeenCalledWith(comp.i18n.alarmRecommendedAdded, 'count', '2');
+    expect(comp.recommendedAddedMessage).toBe('count=2');
     expect(comp.loadData).toHaveBeenCalled();
     expect(comp.$emit).toHaveBeenCalledWith('alarm-saved');
     expect(comp.$root.log).not.toHaveBeenCalled();
   });
 
   test('importRecommended keeps going past a failure and reports it', async () => {
+    const failure = new Error('bad');
     comp.$root.startLoading = jest.fn();
     comp.$root.stopLoading = jest.fn();
     comp.$root.showError = jest.fn();
+    comp.$root.localizeMessage = jest.fn(() => 'server said no');
+    comp.$root.replaceActionVar = jest.fn((content, varName, value) => `${varName}=${value}`);
     comp.$root.papi.post = jest.fn()
       .mockResolvedValueOnce({})
-      .mockRejectedValueOnce(new Error('bad'))
+      .mockRejectedValueOnce(failure)
       .mockResolvedValueOnce({});
     comp.loadData = jest.fn().mockResolvedValue();
     comp.recommendedDialog = true;
@@ -786,8 +809,12 @@ describe('recommended alarms', () => {
     await comp.importRecommended();
 
     expect(comp.$root.papi.post).toHaveBeenCalledTimes(3);
-    expect(comp.recommendedFailedNames).toEqual(['NSM Disk Usage']);
+    expect(comp.$root.localizeMessage).toHaveBeenCalledTimes(1);
+    expect(comp.$root.localizeMessage).toHaveBeenCalledWith(failure);
+    expect(comp.recommendedFailures).toEqual([{ name: 'NSM Disk Usage', reason: 'server said no' }]);
     expect(comp.recommendedSelected).toEqual([1]);
+    expect(comp.$root.replaceActionVar).toHaveBeenCalledWith(comp.i18n.alarmRecommendedAdded, 'count', '2');
+    expect(comp.recommendedAddedMessage).toBe('count=2');
     expect(comp.recommendedDialog).toBe(true);
     expect(comp.recommendedDuplicateDialog).toBe(false);
     expect(comp.$root.stopLoading).toHaveBeenCalled();
@@ -804,21 +831,28 @@ describe('recommended alarms', () => {
     comp.$root.startLoading = jest.fn();
     comp.$root.stopLoading = jest.fn();
     comp.$root.showError = jest.fn();
+    comp.$root.localizeMessage = jest.fn(() => 'server said no');
+    comp.$root.replaceActionVar = jest.fn((content, varName, value) => `${varName}=${value}`);
     comp.$root.papi.post = jest.fn().mockRejectedValue(new Error('bad'));
     comp.loadData = jest.fn().mockResolvedValue();
     comp.recommendedSelected = [0];
+    comp.recommendedAddedMessage = 'stale';
 
     await comp.importRecommended();
 
     expect(comp.$root.stopLoading).toHaveBeenCalled();
     expect(comp.loading).toBe(false);
-    expect(comp.recommendedFailedNames).toEqual([hostile]);
+    expect(comp.recommendedFailures).toEqual([{ name: hostile, reason: 'server said no' }]);
+    expect(comp.recommendedSelected).toEqual([0]);
+    expect(comp.recommendedAddedMessage).toBe('');
+    expect(comp.$root.replaceActionVar).not.toHaveBeenCalled();
     expect(comp.$root.showError).not.toHaveBeenCalled();
 
     const fs = require('fs');
     const path = require('path');
     const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
-    expect(tmpl).toContain('<li v-for="(name, idx) in recommendedFailedNames" :key="idx">{{ name }}</li>');
+    expect(tmpl).toContain('data-aid="alarms_recommended_failed"');
+    expect(tmpl).toContain('<li v-for="(failure, idx) in recommendedFailures" :key="idx">{{ failure.name }}: {{ failure.reason }}</li>');
     expect(tmpl).not.toContain('v-html');
   });
 
@@ -982,11 +1016,23 @@ test('recommended alarms dialogs are labelled by their card titles', () => {
   expect(tmpl).toContain('<v-card-title id="alarms_recommended_duplicate_title"');
 });
 
+test('recommended alarms add announcement uses a polite live region bound to recommendedAddedMessage', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/alarms-manager.html'), 'utf8');
+
+  expect(tmpl).toContain('<div class="d-sr-only" role="status" aria-live="polite" aria-atomic="true" data-aid="alarms_recommended_added_announcement">{{ recommendedAddedMessage }}</div>');
+
+  const en = global.i18n.getLocalizedTranslations('en-US');
+  expect(typeof en.alarmRecommendedAdded).toBe('string');
+  expect(en.alarmRecommendedAdded).toContain('{count}');
+});
+
 test('recommended alarms i18n keys are defined', () => {
   const en = global.i18n.getLocalizedTranslations('en-US');
   for (const key of ['alarmNoAlarms', 'alarmRecommendedHint', 'alarmAddRecommended', 'alarmRecommendedDescription',
     'alarmRecommendedExists', 'alarmRecommendedDuplicateTitle', 'alarmRecommendedDuplicateMessage',
-    'alarmRecommendedAddAnyway', 'alarmRecommendedFailed', 'gridOptionsRecommendedAlarmsHint']) {
+    'alarmRecommendedAddAnyway', 'alarmRecommendedFailed', 'alarmRecommendedAdded', 'gridOptionsRecommendedAlarmsHint']) {
     expect(typeof en[key]).toBe('string');
     expect(en[key].length).toBeGreaterThan(0);
   }

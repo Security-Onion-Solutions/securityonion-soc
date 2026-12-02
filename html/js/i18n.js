@@ -1612,6 +1612,7 @@ const i18n = {
       alarmRecommendedDuplicateTitle: 'Add alarms with duplicate names?',
       alarmRecommendedDuplicateMessage: 'Alarms with these names already exist:',
       alarmRecommendedAddAnyway: 'Add Anyway',
+      alarmRecommendedAdded: 'Recommended alarms added: {count}',
       alarmRecommendedFailed: 'The following recommended alarms were not added. Check their definitions in recommendedAlarms on the Configuration page:',
       gridOptionsRecommendedAlarmsHint: 'Add recommended alarms for common grid conditions.',
       targetNode: 'Target Node',

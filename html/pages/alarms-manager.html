@@ -1,4 +1,5 @@
 <div data-aid="alarms_manager_component">
+  <div class="d-sr-only" role="status" aria-live="polite" aria-atomic="true" data-aid="alarms_recommended_added_announcement">{{ recommendedAddedMessage }}</div>
   <v-row class="mb-2 pt-1 align-center">
     <v-col cols="12" sm="6" md="4">
       <v-text-field v-model="alarmSearch" density="compact" prepend-inner-icon="fa-search" :label="i18n.search" single-line hide-details clearable data-aid="alarm_search_input"></v-text-field>
@@ -203,10 +204,10 @@
       </v-card-title>
       <v-card-text>
         <p class="text-body-2 text-medium-emphasis mb-3">{{ i18n.alarmRecommendedDescription }}</p>
-        <v-alert v-if="recommendedFailedNames.length > 0" type="error" variant="tonal" class="mb-3" data-aid="alarms_recommended_failed">
+        <v-alert v-if="recommendedFailures.length > 0" type="error" variant="tonal" class="mb-3" data-aid="alarms_recommended_failed">
           <div>{{ i18n.alarmRecommendedFailed }}</div>
           <ul class="pl-6 mt-1">
-            <li v-for="(name, idx) in recommendedFailedNames" :key="idx">{{ name }}</li>
+            <li v-for="(failure, idx) in recommendedFailures" :key="idx">{{ failure.name }}: {{ failure.reason }}</li>
           </ul>
         </v-alert>
         <div role="group" aria-labelledby="alarms_recommended_title">

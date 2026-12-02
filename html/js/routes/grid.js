@@ -224,7 +224,7 @@ routes.push({ path: '/grid', name: 'grid', component: {
     },
     showRecommendedAlarmsButton() {
       const recommended = this.$root?.parameters?.grid?.recommendedAlarms;
-      return !!(this.isUserAdmin && this.alarmsEnabled && Array.isArray(recommended) && recommended.length > 0);
+      return !!(this.isUserAdmin && this.alarmsEnabled && Array.isArray(recommended) && recommended.some(alarm => typeof alarm?.name === 'string' && alarm.name.trim()));
     },
     addRecommendedAlarms() {
       this.showOptionsDialog = false;
@@ -243,6 +243,11 @@ routes.push({ path: '/grid', name: 'grid', component: {
     onAlarmDeleted(alarm) {
       if (alarm?.id && this.$root?.onAlarmDelete) {
         this.$root.onAlarmDelete({ alarmId: alarm.id, gridId: this.$root.selectedGridId });
+      }
+    },
+    onAlarmSaved(alarm) {
+      if (alarm?.id && this.$root.selectedGridId && this.$root?.onAlarmStatesReset) {
+        this.$root.onAlarmStatesReset({ alarmId: alarm.id, gridId: this.$root.selectedGridId });
       }
     },
     refresh() {

@@ -216,32 +216,12 @@ func (s *AlarmstoreImpl) UpdateAlarm(ctx context.Context, id string, alarm *mode
 		return nil, err
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
-
-	alarms, err := s.loadAlarmsRaw(ctx)
-	if err != nil {
-		return nil, err
-	}
-
-	foundIdx := -1
-	for idx, existing := range alarms {
-		if existing.ID == id {
-			foundIdx = idx
-			break
-		}
-	}
-
-	if foundIdx == -1 {
-		return nil, ErrAlarmNotFound
-	}
-
-	alarms[foundIdx] = *alarm
-	if err := s.saveAlarms(ctx, alarms); err != nil {
+	if err := s.replaceAlarm(ctx, alarm); err != nil {
 		return nil, err
 	}
 
 	// Wait for any evaluation in progress, so it can't write a state from the previous alarm after the reset.
+	// s.mu must not be held here, so alarm changes don't wait on a running evaluation.
 	s.evalMu.Lock()
 	defer s.evalMu.Unlock()
 
@@ -257,6 +237,25 @@ func (s *AlarmstoreImpl) UpdateAlarm(ctx context.Context, id string, alarm *mode
 	}
 
 	return alarm, nil
+}
+
+func (s *AlarmstoreImpl) replaceAlarm(ctx context.Context, alarm *model.Alarm) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	alarms, err := s.loadAlarmsRaw(ctx)
+	if err != nil {
+		return err
+	}
+
+	for idx, existing := range alarms {
+		if existing.ID == alarm.ID {
+			alarms[idx] = *alarm
+			return s.saveAlarms(ctx, alarms)
+		}
+	}
+
+	return ErrAlarmNotFound
 }
 
 func (s *AlarmstoreImpl) DeleteAlarm(ctx context.Context, id string) error {

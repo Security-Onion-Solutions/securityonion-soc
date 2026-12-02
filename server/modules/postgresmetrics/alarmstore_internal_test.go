@@ -618,8 +618,27 @@ func TestAlarmstore_UpdateAlarm_WaitsForEvaluation(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 
+	createDone := make(chan error)
+	go func() {
+		created := testAlarm("disk", "disk", "", "gt", "90")
+		_, err := store.CreateAlarm(context.Background(), &created)
+		createDone <- err
+	}()
+	select {
+	case err := <-createDone:
+		require.NoError(t, err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("create waited on an evaluation in progress")
+	}
+
 	close(release)
 	require.NoError(t, <-evalDone)
 	require.NoError(t, <-updateDone)
 	assert.Nil(t, sdb.get("cpu", "a"))
+
+	alarms, err := store.GetAlarms(context.Background())
+	require.NoError(t, err)
+	require.Len(t, alarms, 2)
+	assert.Equal(t, "99", alarms[0].Threshold)
+	assert.Equal(t, "disk", alarms[1].ID)
 }
