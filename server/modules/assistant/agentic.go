@@ -405,6 +405,11 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 			Tools:            []string{"send_notification", "list_destinations", "query_notifications"},
 			AdditionalPrompt: prompts["prompt_skill_notify"],
 		},
+		"Schedule": {
+			Name:             "Schedule",
+			Tools:            []string{"list_schedules"},
+			AdditionalPrompt: prompts["prompt_skill_schedule"],
+		},
 		// The alert triage prompt says when to call it.
 		"Assess": {
 			Name:  "Assess",
