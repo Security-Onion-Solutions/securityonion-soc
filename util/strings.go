@@ -10,7 +10,9 @@ import (
 	"encoding/hex"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 )
 
 func Unquote(value string) string {
@@ -88,6 +90,33 @@ func EscapePainless(value string) string {
 	value = strings.ReplaceAll(value, "\\", "\\\\")
 	value = strings.ReplaceAll(value, "'", "\\'")
 	return value
+}
+
+// IsInvisibleRune reports whether r renders as nothing, including U+2800 BRAILLE PATTERN BLANK.
+func IsInvisibleRune(r rune) bool {
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) ||
+		r == '\U00002800'
+}
+
+// FindInvisibleRune returns the first invisible rune not in allowed and its 1-based position (0 if none).
+func FindInvisibleRune(s string, allowed ...rune) (rune, int) {
+	position := 0
+	for _, r := range s {
+		position++
+		if IsInvisibleRune(r) && !slices.Contains(allowed, r) {
+			return r, position
+		}
+	}
+	return 0, 0
+}
+
+func RemoveInvisibleRunes(s string) string {
+	return strings.Map(func(r rune) rune {
+		if IsInvisibleRune(r) {
+			return -1
+		}
+		return r
+	}, s)
 }
 
 func SanitizeNic(nic string) string {

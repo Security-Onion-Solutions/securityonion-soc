@@ -16,11 +16,11 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
+	"github.com/security-onion-solutions/securityonion-soc/util"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
@@ -316,14 +316,14 @@ func checkCreateScheduleArgs(args *createScheduleArgs) *createScheduleProblem {
 	if err := model.ValidateScheduleName(args.Name); err != nil {
 		return invalidParameter("name", args.Name, err.Error())
 	}
-	if problem := invisibleCharacterProblem("name", args.Name, false); problem != nil {
+	if problem := invisibleCharacterProblem("name", args.Name); problem != nil {
 		return problem
 	}
 
 	if err := model.ValidateScheduleDescription(args.Description); err != nil {
 		return invalidParameter("description", args.Description, err.Error())
 	}
-	if problem := invisibleCharacterProblem("description", args.Description, true); problem != nil {
+	if problem := invisibleCharacterProblem("description", args.Description, '\n', '\t'); problem != nil {
 		return problem
 	}
 
@@ -374,34 +374,17 @@ func checkScheduleTimezone(timezone string) string {
 	return ""
 }
 
-func isInvisibleRune(r rune) bool {
-	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Variation_Selector, unicode.Other_Default_Ignorable_Code_Point) ||
-		r == '\U00002800' // BRAILLE PATTERN BLANK
-}
-
-func invisibleCharacterProblem(field string, value string, allowLineBreaks bool) *createScheduleProblem {
-	position := 0
-	for _, r := range value {
-		position++
-		if allowLineBreaks && (r == '\n' || r == '\t') {
-			continue
-		}
-		if isInvisibleRune(r) {
-			codePoint := fmt.Sprintf("U+%04X", r)
-			return invalidParameter(field, codePoint, fmt.Sprintf("remove %s at character %d; invisible characters aren't allowed", codePoint, position))
-		}
+func invisibleCharacterProblem(field string, value string, allowed ...rune) *createScheduleProblem {
+	r, position := util.FindInvisibleRune(value, allowed...)
+	if position == 0 {
+		return nil
 	}
-	return nil
+	codePoint := fmt.Sprintf("U+%04X", r)
+	return invalidParameter(field, codePoint, fmt.Sprintf("remove %s at character %d; invisible characters aren't allowed", codePoint, position))
 }
 
 func normalizeScheduleName(name string) string {
-	visible := strings.Map(func(r rune) rune {
-		if isInvisibleRune(r) {
-			return -1
-		}
-		return r
-	}, name)
-	return strings.Join(strings.Fields(norm.NFC.String(visible)), " ")
+	return strings.Join(strings.Fields(norm.NFC.String(util.RemoveInvisibleRunes(name))), " ")
 }
 
 // schedulesNamed returns the IDs of the schedules whose name matches name, ignoring case,

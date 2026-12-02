@@ -8,8 +8,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
@@ -112,11 +110,8 @@ func (t *ListSchedulesTool) Execute(ctx context.Context, srv *server.Server, req
 		return nil, errors.New("ERROR_SCHEDULE_QUERY_FAILED")
 	}
 
-	sorted := slices.SortedFunc(slices.Values(schedules), func(a, b model.Schedule) int {
-		return strings.Compare(a.ID, b.ID)
-	})
-	listed := make([]listedSchedule, 0, len(sorted))
-	for _, s := range sorted {
+	listed := make([]listedSchedule, 0, len(schedules))
+	for _, s := range schedules {
 		listed = append(listed, listSchedule(schedules, s, now))
 	}
 

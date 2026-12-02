@@ -108,7 +108,7 @@ func TestListSchedulesTool_Result(t *testing.T) {
 		ids = append(ids, entry.ID)
 		active[entry.ID] = entry.ActiveNow
 	}
-	assert.Equal(t, []string{"always", "holiday", "off", "work"}, ids)
+	assert.Equal(t, []string{"work", "always", "off", "holiday"}, ids)
 	assert.Equal(t, map[string]bool{"always": true, "holiday": true, "off": false, "work": false}, active)
 
 	// Each entry is the stored schedule's JSON plus activeNow.
@@ -127,7 +127,7 @@ func TestListSchedulesTool_Result(t *testing.T) {
 		assert.JSONEq(t, string(want), string(raw), "entry %d", i)
 	}
 
-	raw, err := json.Marshal(result.Schedules[0])
+	raw, err := json.Marshal(result.Schedules[1])
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"id":"always","name":"Always","description":"No definitions","enabled":true,"timezone":"","definitions":null,"activeNow":true}`, string(raw))
 }
