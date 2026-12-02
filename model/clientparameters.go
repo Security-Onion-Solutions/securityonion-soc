@@ -333,7 +333,7 @@ type GridParameters struct {
 	StaleMetricsMs   uint64            `json:"staleMetricsMs,omitempty"`
 	MetricsDashboard *MetricsDashboard `json:"metricsDashboard,omitempty"`
 	// Recommended alarms admins can add from the Grid page; added as ordinary alarms
-	RecommendedAlarms []map[string]interface{} `json:"recommendedAlarms,omitempty" example:"[{\"name\":\"Root Disk Usage\",\"metric\":\"disk\",\"metricKey\":\"disk_used_root\",\"operator\":\"gt\",\"threshold\":\"95\",\"severity\":\"critical\"}]"`
+	RecommendedAlarms []map[string]interface{} `json:"recommendedAlarms,omitempty"`
 }
 
 type DetectionsParameters struct {
