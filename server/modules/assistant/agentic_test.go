@@ -840,6 +840,34 @@ func TestApplyBuiltinSkillDefaults(t *testing.T) {
 	})
 }
 
+// Prompt keys are the aigateway file basenames, so a typo silently ships a skill without guidance.
+func TestSetupAgenticSkillPromptKeys(t *testing.T) {
+	expected := map[string]string{
+		"Hunt":             "prompt_skill_hunt",
+		"Playbooks":        "prompt_skill_playbooks",
+		"Respond":          "prompt_skill_respond",
+		"Detections":       "prompt_skill_detections",
+		"ManageDetections": "prompt_skill_manage_detections",
+		"Reports":          "prompt_skill_reports",
+		"Notify":           "prompt_skill_notify",
+		"Schedules":        "prompt_skill_schedules",
+		"ManageSchedules":  "prompt_skill_manage_schedules",
+	}
+	prompts := map[string]string{}
+	for _, key := range expected {
+		prompts[key] = "guidance for " + key
+	}
+
+	ac := &AssistantCoordinator{}
+	ac.setupAgentic(prompts)
+
+	for skill, key := range expected {
+		assert.Equal(t, "guidance for "+key, ac.SkillLibrary[skill].AdditionalPrompt, skill)
+	}
+	assert.Empty(t, ac.SkillLibrary["ManageReports"].AdditionalPrompt)
+	assert.Empty(t, ac.SkillLibrary["Assess"].AdditionalPrompt)
+}
+
 func TestBroadcastPayloadIsTheWholeAssistantBlock(t *testing.T) {
 	ac, _ := builtinMergeCoordinator()
 	params := &ac.srv.Config.ClientParams.AssistantParams
