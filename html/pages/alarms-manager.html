@@ -77,7 +77,7 @@
       </v-card-title>
       <v-card-text>
         <v-form ref="alarmForm" v-model="form.valid" @submit.prevent="saveAlarm">
-          <v-row dense>
+          <v-row density="comfortable">
             <v-col cols="12" sm="8">
               <v-text-field v-model="form.name" :label="i18n.alarmName + ' *'" :rules="[$root.validators.required]" maxlength="100" required autofocus data-aid="alarm_form_name"></v-text-field>
             </v-col>

@@ -638,6 +638,56 @@ test('lookupSocId returns Agent for special uuid', async () => {
   expect(result).toBe('Agent');
 });
 
+test('switchTable clears rows when moving to a different table', () => {
+  comp.$root.adjustSubgridColVisibility = jest.fn();
+  comp.tableSetting = comp.TABLE_SETTING_USERS;
+  comp.aimetrics = [{ userId: 'user1' }];
+
+  comp.switchTable(comp.TABLE_SETTING_SESSIONS);
+
+  expect(comp.aimetrics).toEqual([]);
+  expect(comp.tableSetting).toBe(comp.TABLE_SETTING_SESSIONS);
+  expect(comp.$root.adjustSubgridColVisibility).toHaveBeenCalledWith(comp.headers[comp.TABLE_SETTING_SESSIONS]);
+});
+
+test('switchTable keeps rows when reloading the same table', () => {
+  comp.$root.adjustSubgridColVisibility = jest.fn();
+  comp.tableSetting = comp.TABLE_SETTING_SESSIONS;
+  const rows = [{ sessionId: 'session1' }];
+  comp.aimetrics = rows;
+
+  comp.switchTable(comp.TABLE_SETTING_SESSIONS);
+
+  expect(comp.aimetrics).toBe(rows);
+  expect(comp.$root.adjustSubgridColVisibility).toHaveBeenCalledWith(comp.headers[comp.TABLE_SETTING_SESSIONS]);
+});
+
+test('loadData does not render previous user rows in the sessions table while loading', async () => {
+  let rowsDuringFetch;
+  comp.$root.papi.get = jest.fn(async () => {
+    rowsDuringFetch = comp.aimetrics;
+    return { data: [] };
+  });
+  comp.$route.params.userId = 'user1';
+  comp.loadLocalSettings = jest.fn();
+  comp.updateBreadcrumbs = jest.fn();
+  comp.resetRefreshTimer = jest.fn();
+  comp.populateSessionsCharts = jest.fn();
+  comp.$root.startLoading = jest.fn();
+  comp.$root.stopLoading = jest.fn();
+  comp.$root.adjustSubgridColVisibility = jest.fn();
+  comp.getStartDate = jest.fn().mockReturnValue(moment('2025-01-01'));
+  comp.getEndDate = jest.fn().mockReturnValue(moment('2025-01-02'));
+  comp.assistantEnabled = true;
+  comp.tableSetting = comp.TABLE_SETTING_USERS;
+  comp.aimetrics = [{ userId: 'user1', totalCredits: 10 }];
+
+  await comp.loadData();
+
+  expect(rowsDuringFetch).toEqual([]);
+  expect(comp.tableSetting).toBe(comp.TABLE_SETTING_SESSIONS);
+});
+
 // Link building tests
 test('buildUserLink creates correct route object', () => {
   const userId = 'user123';

@@ -198,8 +198,7 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
       this.updateBreadcrumbs(currUserId, currSessionId);
       try {
         if (currSessionId && currUserId) {
-          this.tableSetting = this.TABLE_SETTING_MESSAGES;
-          this.$root.adjustSubgridColVisibility(this.headers[this.tableSetting]);
+          this.switchTable(this.TABLE_SETTING_MESSAGES);
           const response = await this.$root.papi.get(`/assistant/admin/${currUserId}/sessions/${currSessionId}/history`, {
             params: {
               format: this.$root.i18n.timePickerSample,
@@ -222,8 +221,7 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
             item.expandMessage = this.formatExpandMessage(item);
           });
         } else if (currUserId) {
-          this.tableSetting = this.TABLE_SETTING_SESSIONS;
-          this.$root.adjustSubgridColVisibility(this.headers[this.tableSetting]);
+          this.switchTable(this.TABLE_SETTING_SESSIONS);
           const response = await this.$root.papi.get(`/assistant/admin/${currUserId}/sessions`, {
             params: {
               format: this.$root.i18n.timePickerSample,
@@ -245,8 +243,7 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
           });
           this.populateSessionsCharts();
         } else {
-          this.tableSetting = this.TABLE_SETTING_USERS;
-          this.$root.adjustSubgridColVisibility(this.headers[this.tableSetting]);
+          this.switchTable(this.TABLE_SETTING_USERS);
           const response = await this.$root.papi.get('/assistant/admin/stats', {
             params: {
               format: this.$root.i18n.timePickerSample,
@@ -302,6 +299,12 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
       if (localStorage['timezone']) this.zone = localStorage['timezone'];
       if (localStorage['settings.aimetrics.autoRefreshInterval']) this.autoRefreshInterval = parseInt(localStorage['settings.aimetrics.autoRefreshInterval']);
       if (localStorage['settings.aimetrics.collapsedSections']) this.collapsedSections = JSON.parse(localStorage['settings.aimetrics.collapsedSections']);
+    },
+    switchTable(setting) {
+      // drop the previous table's rows so the new table never renders them while loading
+      if (this.tableSetting !== setting) this.aimetrics = [];
+      this.tableSetting = setting;
+      this.$root.adjustSubgridColVisibility(this.headers[setting]);
     },
     buildUserLink(userId) {
       return { name: 'aimetrics', params: { userId: userId } };
