@@ -88,6 +88,19 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 		ac.applyBuiltinDefaults(newAgents)
 		ac.restoreMissingBuiltins(newAgents, newMapping)
 		ac.ensureEnabledOrchestrator(ctx, newAgents)
+
+		// Set once here, so nil never reaches buildToolConfig, where it offers every delegate.
+		for name, agent := range newAgents {
+			if agent.CanDelegateTo == nil {
+				logger.WithFields(log.Fields{
+					"agentName": name,
+					"setting":   ConfigSettingAgents,
+				}).Warn("agent has no canDelegateTo, so it delegates to no one; set it to the agents it may delegate to, or [] to confirm none")
+
+				agent.CanDelegateTo = []string{}
+				newAgents[name] = agent
+			}
+		}
 		ac.agents = newAgents
 		ac.agentMapping = newMapping
 	}
@@ -631,6 +644,15 @@ func (ac *AssistantCoordinator) SaveAgent(ctx context.Context, originalName stri
 	}
 
 	renamed := originalName != "" && originalName != agent.Name
+
+	ac.agentMu.RLock()
+	_, isBuiltin := ac.builtinAgents[agent.Name]
+	ac.agentMu.RUnlock()
+
+	// Missing means the built-in default on a system agent, but no one on a custom agent.
+	if agent.CanDelegateTo == nil && !isBuiltin {
+		agent.CanDelegateTo = []string{}
+	}
 
 	return ac.updateStoredAgents(ctx, func(agents []model.StoredAgent) ([]model.StoredAgent, error) {
 		if renamed && ac.agentNameTaken(agents, agent.Name) {

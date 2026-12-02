@@ -617,6 +617,17 @@ func TestApplyBuiltinDefaults(t *testing.T) {
 		assert.Equal(t, "built-in hunter prompt\n\nalso check DNS", hunter.EffectivePrompt())
 	})
 
+	t.Run("omitted delegation falls back to the built-in", func(t *testing.T) {
+		ac, _ := builtinMergeCoordinator()
+		agents := map[string]model.Agent{
+			"Orchestrator": {Name: "Orchestrator", Enabled: true},
+		}
+
+		ac.applyBuiltinDefaults(agents)
+
+		assert.Equal(t, []string{"Hunter"}, agents["Orchestrator"].CanDelegateTo)
+	})
+
 	t.Run("stored delegation overrides the built-in", func(t *testing.T) {
 		ac, _ := builtinMergeCoordinator()
 		agents := map[string]model.Agent{
@@ -1005,6 +1016,51 @@ func TestSaveAgentAcceptsArrayEncoding(t *testing.T) {
 	lines := store.lastWritten()
 	require.Len(t, lines, 2)
 	assert.Contains(t, lines[0], `"name":"Hunter"`)
+}
+
+func TestSaveAgentMissingDelegation(t *testing.T) {
+	tests := map[string]struct {
+		name string
+		want string
+	}{
+		"custom agent delegates to no one":     {name: "Triage", want: `"canDelegateTo":[]`},
+		"system agent keeps its built-in list": {name: "Orchestrator", want: `"canDelegateTo":null`},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ac, store := configWriteCoordinator("")
+
+			require.NoError(t, ac.SaveAgent(context.Background(), tc.name, &model.StoredAgent{Name: tc.name}))
+
+			lines := store.lastWritten()
+			require.Len(t, lines, 1)
+			assert.Contains(t, lines[0], tc.want)
+		})
+	}
+}
+
+func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
+	ac, store := configWriteCoordinator("")
+	// Disabled, so they stay listed without a model mapping.
+	store.settings = []*model.Setting{{Id: ConfigSettingAgents, Value: `{"name":"Triage","enabled":false}
+{"name":"Scout","enabled":false,"canDelegateTo":[]}`}}
+	h := memory.New()
+	ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
+
+	ac.reloadAgentConfiguration(ctx)
+
+	var warned []any
+	for _, e := range h.Entries {
+		if strings.HasPrefix(e.Message, "agent has no canDelegateTo") {
+			warned = append(warned, e.Fields.Get("agentName"))
+			assert.Equal(t, ConfigSettingAgents, e.Fields.Get("setting"))
+		}
+	}
+	assert.Equal(t, []any{"Triage"}, warned)
+
+	assert.Equal(t, []string{}, ac.agents["Triage"].CanDelegateTo)
+	assert.Equal(t, []string{}, ac.agents["Scout"].CanDelegateTo)
 }
 
 func TestSaveAgentRequiresName(t *testing.T) {

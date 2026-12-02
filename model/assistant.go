@@ -690,6 +690,7 @@ type StoredAgent struct {
 	// A model selector ("id@adapter" or bare id), not a display name.
 	Model         string   `json:"model" example:"claude-sonnet-4.5@SOAI"`
 	AllowedSkills []string `json:"allowedSkills" example:"Hunt,Respond"`
+	// Missing or empty means no delegation; a missing value on a system agent keeps its default.
 	CanDelegateTo []string `json:"canDelegateTo" example:"Log Analyst"`
 	Description   string   `json:"description" example:"Analyzes suspicious binaries and scripts"`
 	// Addendum to the built-in prompt for a system agent; the whole prompt otherwise.

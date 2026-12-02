@@ -83,7 +83,7 @@ type AssistantManager interface {
 	RunAgentSession(ctx context.Context, req *model.AgentSessionRequest) (*model.AgentSessionResult, error)
 	ValidateAgentSessionRequest(req *model.AgentSessionRequest) error
 	ResolveDelegationStream(ctx context.Context, childSession *model.AssistantSession, childFinalText string) (*model.StreamedTurn, error)
-	ExecuteTool(ctx context.Context, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error)
+	ExecuteTool(ctx context.Context, selector string, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error)
 	Balance(ctx context.Context, aiModel string) (*model.BalanceResponse, error)
 	Health(ctx context.Context, aiModel string) (*model.HealthResponse, error)
 	SaveAgent(ctx context.Context, originalName string, agent *model.StoredAgent) error
