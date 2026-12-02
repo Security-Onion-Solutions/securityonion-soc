@@ -324,6 +324,14 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 		}
 	}
 
+	assert.Equal(t, []string{"list_schedules", "create_schedule"}, ac.SkillLibrary["Schedule"].Tools)
+	assert.True(t, ac.SkillLibrary["Schedule"].IsSystem)
+	assert.True(t, ac.SkillLibrary["Schedule"].Enabled)
+	assert.Contains(t, ac.builtinSkills, "Schedule")
+	for name, agent := range ac.agents {
+		assert.NotContains(t, agent.AllowedSkills, "Schedule", name)
+	}
+
 	// Older stored overrides get the built-in tools and skills back on load.
 	agents := map[string]model.Agent{
 		"Investigator": {Name: "Investigator", Enabled: true, AllowedSkills: []string{"Hunt", "Playbooks", "Respond"}},

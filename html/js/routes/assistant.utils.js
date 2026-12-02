@@ -283,6 +283,7 @@ Object.assign(assistantRouteForUtils.component.methods, (function() {
             'query_reports',
             'query_notifications',
             'list_destinations',
+            'list_schedules',
           ].includes(toolName) ||
           /^delegate_to_.+$/.test(toolName)
         )

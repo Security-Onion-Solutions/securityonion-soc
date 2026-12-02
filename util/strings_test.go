@@ -281,3 +281,33 @@ func TestSanitizeNic(t *testing.T) {
 	}
 }
 
+func TestIsInvisibleRune(t *testing.T) {
+	for _, r := range []rune{'\t', '\n', '\U0000200B', '\U0000202E', '\U0000FE0F', '\U0000034F', '\U00003164', '\U00002800', '\U000000AD'} {
+		assert.True(t, IsInvisibleRune(r), "U+%04X", r)
+	}
+	for _, r := range []rune{'a', ' ', '\U000000A0', '\U00002003', '\U000000E9', '\U000026A0'} {
+		assert.False(t, IsInvisibleRune(r), "U+%04X", r)
+	}
+}
+
+func TestFindInvisibleRune(t *testing.T) {
+	r, position := FindInvisibleRune("\U000026A0\U0000FE0F After hours")
+	assert.Equal(t, '\U0000FE0F', r)
+	assert.Equal(t, 2, position)
+
+	_, position = FindInvisibleRune("After hours")
+	assert.Equal(t, 0, position)
+
+	_, position = FindInvisibleRune("Line one\nLine\ttwo", '\n', '\t')
+	assert.Equal(t, 0, position)
+
+	r, position = FindInvisibleRune("Line\none\U0000200B", '\n')
+	assert.Equal(t, '\U0000200B', r)
+	assert.Equal(t, 9, position)
+}
+
+func TestRemoveInvisibleRunes(t *testing.T) {
+	assert.Equal(t, "AfterHours", RemoveInvisibleRunes("After\U000000ADHours\U0000200B"))
+	assert.Equal(t, "After Hours", RemoveInvisibleRunes("After Hours"))
+}
+

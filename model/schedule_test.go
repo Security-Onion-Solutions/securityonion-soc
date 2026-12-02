@@ -453,6 +453,74 @@ func TestIsScheduleActive_Exclusions(t *testing.T) {
 	assert.True(t, active)
 }
 
+// One case per evaluation rule the list_schedules tool description states.
+func TestIsScheduleActive_DescribedRules(t *testing.T) {
+	at := func(month time.Month, day int, hour int, minute int) time.Time {
+		return time.Date(2026, month, day, hour, minute, 0, 0, time.UTC)
+	}
+	allDay := func(def ScheduleDefinition) ScheduleDefinition {
+		def.AllDay = true
+		return def
+	}
+
+	tests := []struct {
+		name     string
+		def      ScheduleDefinition
+		timezone string
+		at       time.Time
+		expected bool
+	}{
+		{"start equals end", ScheduleDefinition{Type: ScheduleTypeDaily, StartTime: "08:00", EndTime: "08:00"}, "UTC", at(9, 14, 8, 0), false},
+		{"weekly without daysOfWeek", allDay(ScheduleDefinition{Type: ScheduleTypeWeekly}), "UTC", at(9, 14, 12, 0), false},
+		{"monthly weekNumbers without daysOfWeek", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, WeekNumbers: []int{1}}), "UTC", at(9, 1, 12, 0), false},
+		{"monthly weekNumbers without daysOfWeek keeps daysOfMonth", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, WeekNumbers: []int{1}, DaysOfMonth: []int{1}}), "UTC", at(9, 1, 12, 0), true},
+		{"monthly without daysOfMonth or weekNumbers", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, DaysOfWeek: []int{2}}), "UTC", at(9, 1, 12, 0), false},
+		{"annually without months", allDay(ScheduleDefinition{Type: ScheduleTypeAnnually, DaysOfMonth: []int{10}}), "UTC", at(12, 10, 12, 0), false},
+		{"annually months only, in month", allDay(ScheduleDefinition{Type: ScheduleTypeAnnually, Months: []int{12}}), "UTC", at(12, 10, 12, 0), true},
+		{"annually months only, other month", allDay(ScheduleDefinition{Type: ScheduleTypeAnnually, Months: []int{12}}), "UTC", at(11, 10, 12, 0), false},
+		{"annually months and only daysOfWeek ignores the weekday", allDay(ScheduleDefinition{Type: ScheduleTypeAnnually, Months: []int{12}, DaysOfWeek: []int{1}}), "UTC", at(12, 2, 12, 0), true},
+		{"annually months and only weekNumbers", allDay(ScheduleDefinition{Type: ScheduleTypeAnnually, Months: []int{12}, WeekNumbers: []int{1}}), "UTC", at(12, 1, 12, 0), false},
+		{"unknown type", allDay(ScheduleDefinition{Type: "hourly"}), "UTC", at(9, 14, 12, 0), false},
+		{"empty startTime", ScheduleDefinition{Type: ScheduleTypeDaily, EndTime: "17:00"}, "UTC", at(9, 14, 12, 0), false},
+		{"empty endTime", ScheduleDefinition{Type: ScheduleTypeDaily, StartTime: "08:00"}, "UTC", at(9, 14, 12, 0), false},
+		// 2026-09-28 is the last Monday of September; 2026-09-21 is not.
+		{"weekNumbers -1, last Monday", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, WeekNumbers: []int{-1}, DaysOfWeek: []int{1}}), "UTC", at(9, 28, 12, 0), true},
+		{"weekNumbers -1, earlier Monday", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, WeekNumbers: []int{-1}, DaysOfWeek: []int{1}}), "UTC", at(9, 21, 12, 0), false},
+		// September 2026 starts on a Tuesday, so its first Monday is the 7th.
+		{"first Monday", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, WeekNumbers: []int{1}, DaysOfWeek: []int{1}}), "UTC", at(9, 7, 12, 0), true},
+		{"second Monday is not the first", allDay(ScheduleDefinition{Type: ScheduleTypeMonthly, WeekNumbers: []int{1}, DaysOfWeek: []int{1}}), "UTC", at(9, 14, 12, 0), false},
+		{"endTime 24:00 at 23:59", ScheduleDefinition{Type: ScheduleTypeWeekly, DaysOfWeek: []int{1}, StartTime: "22:00", EndTime: "24:00"}, "UTC", at(9, 14, 23, 59), true},
+		{"endTime 24:00 at next midnight", ScheduleDefinition{Type: ScheduleTypeWeekly, DaysOfWeek: []int{1}, StartTime: "22:00", EndTime: "24:00"}, "UTC", at(9, 15, 0, 0), false},
+		// "9:00" sorts after "17:00", so the window is overnight: Monday 10:00 is outside it and
+		// Saturday 10:00 is inside Friday's.
+		{"unpadded start, Monday", ScheduleDefinition{Type: ScheduleTypeWeekly, DaysOfWeek: []int{1, 2, 3, 4, 5}, StartTime: "9:00", EndTime: "17:00"}, "UTC", at(9, 14, 10, 0), false},
+		{"unpadded start, Saturday", ScheduleDefinition{Type: ScheduleTypeWeekly, DaysOfWeek: []int{1, 2, 3, 4, 5}, StartTime: "9:00", EndTime: "17:00"}, "UTC", at(9, 19, 10, 0), true},
+		// 10:00 UTC is 06:00 in New York, outside the window.
+		{"empty timezone is UTC", ScheduleDefinition{Type: ScheduleTypeDaily, StartTime: "09:00", EndTime: "17:00"}, "", at(9, 14, 10, 0), true},
+		{"invalid timezone is UTC", ScheduleDefinition{Type: ScheduleTypeDaily, StartTime: "09:00", EndTime: "17:00"}, "Not/AZone", at(9, 14, 10, 0), true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			sched := &Schedule{ID: "rule", Enabled: true, Timezone: test.timezone, Definitions: []ScheduleDefinition{test.def}}
+			active, err := IsScheduleActive(sched, test.at)
+			assert.NoError(t, err)
+			assert.Equal(t, test.expected, active)
+		})
+	}
+}
+
+func TestIsScheduleActive_NoDefinitionsExcluded(t *testing.T) {
+	schedules := []Schedule{
+		{ID: "always", Enabled: true, ExcludeScheduleIDs: []string{"holiday"}},
+		{ID: "holiday", Enabled: true, Definitions: []ScheduleDefinition{{Type: ScheduleTypeDaily, AllDay: true}}},
+	}
+
+	active, found := IsScheduleIDActive(schedules, "always", time.Date(2026, 9, 14, 12, 0, 0, 0, time.UTC))
+	assert.True(t, found)
+	assert.False(t, active)
+}
+
 func TestValidateScheduleDAG(t *testing.T) {
 	schedA := Schedule{ID: "A", Name: "Schedule A"}
 	schedB := Schedule{ID: "B", Name: "Schedule B"}
