@@ -2194,6 +2194,7 @@ const i18n = {
       ERROR_DESTINATION_NOT_FOUND: 'The specified notification destination was not found.',
       ERROR_NOTIFICATION_QUERY_FAILED: 'Failed to read notifications. Check SOC logs for details.',
       ERROR_SCHEDULE_QUERY_FAILED: 'Failed to read schedules. Check SOC logs for details.',
+      ERROR_SCHEDULE_CREATE_FAILED: 'Failed to create the schedule. Check SOC logs for details.',
       ERROR_NOTIFICATION_SEND_FAILED:'Failed to send notification. Check destination settings and SOC logs for details.',
       ERROR_NOTIFICATION_TARGETED_SEND_FAILED: 'The notification was not delivered to any of the specified destinations. Check destination settings and SOC logs for details.',
       ERROR_JINJA_NOT_SUPPORTED: 'For security reasons Jinja syntax cannot be specified in configuration values.',

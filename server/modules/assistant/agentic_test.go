@@ -324,7 +324,7 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{"list_schedules"}, ac.SkillLibrary["Schedule"].Tools)
+	assert.Equal(t, []string{"list_schedules", "create_schedule"}, ac.SkillLibrary["Schedule"].Tools)
 	assert.True(t, ac.SkillLibrary["Schedule"].IsSystem)
 	assert.True(t, ac.SkillLibrary["Schedule"].Enabled)
 	assert.Contains(t, ac.builtinSkills, "Schedule")
