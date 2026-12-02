@@ -15,7 +15,6 @@ import (
 	"testing"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
-	"github.com/security-onion-solutions/securityonion-soc/rbac"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 	"github.com/stretchr/testify/assert"
@@ -488,21 +487,4 @@ func TestGetRequestorPermissions_IgnoresDefaultRole(tester *testing.T) {
 	assert.NotNil(tester, perms)
 	assert.Empty(tester, perms)
 	assert.NotContains(tester, auth.userMap, "new-user-id")
-}
-
-func TestGetPermissions_MatchesAllPermissions(tester *testing.T) {
-	auth := prepareRealRbacTest(tester)
-	auth.UpdateUserMap(map[string][]string{
-		"super-id": {"superuser"},
-	})
-
-	loaded := make([]string, 0)
-	for resource, privileges := range auth.GetPermissions(requestorContext("super-id")) {
-		for _, privilege := range privileges {
-			loaded = append(loaded, resource+"/"+privilege)
-		}
-	}
-	slices.Sort(loaded)
-
-	assert.Equal(tester, rbac.AllPermissions(), loaded)
 }

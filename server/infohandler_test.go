@@ -269,29 +269,22 @@ func TestGetRequestorPermissions(tester *testing.T) {
 	requestorPermissions := []string{"cases/read", "events/read"}
 
 	tests := []struct {
-		name       string
-		authorizer bool
-		rolestore  bool
-		developer  bool
-		expected   []string
+		name      string
+		rolestore bool
+		developer bool
+		expected  []string
 	}{
-		{"no authorizer, developer mode", false, true, true, rbac.AllPermissions()},
-		{"no authorizer, developer mode, no rolestore", false, false, true, rbac.AllPermissions()},
-		{"no authorizer", false, true, false, []string{}},
-		{"no authorizer, no rolestore", false, false, false, []string{}},
-		{"authorizer", true, true, false, requestorPermissions},
-		{"authorizer, developer mode", true, true, true, requestorPermissions},
-		{"authorizer, no rolestore", true, false, false, []string{}},
-		{"authorizer, developer mode, no rolestore", true, false, true, []string{}},
+		{"rbac module", true, false, requestorPermissions},
+		{"rbac module, developer mode", true, true, requestorPermissions},
+		{"no rbac module", false, false, []string{}},
+		{"no rbac module, developer mode", false, true, []string{}},
 	}
 
 	for _, test := range tests {
 		tester.Run(test.name, func(t *testing.T) {
 			srv := NewServer(&config.ServerConfig{DeveloperEnabled: test.developer}, "")
-			if test.authorizer {
-				srv.Authorizer = &rbac.FakeAuthorizer{Authorized: true}
-			}
 			if test.rolestore {
+				srv.Authorizer = &rbac.FakeAuthorizer{Authorized: true}
 				srv.Rolestore = &FakeRolestore{
 					permissions: map[string][]string{"requestor-id": requestorPermissions},
 				}
