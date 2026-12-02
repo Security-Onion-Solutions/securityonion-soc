@@ -23,6 +23,8 @@ type Info struct {
 	ElasticVersion string `json:"elasticVersion" example:"8.14.3"`
 	// The authenticated API client ID
 	UserId string `json:"userId" example:"socl_my_so_api_client"`
+	// The effective RBAC permissions of the requesting user or API client
+	Permissions []string `json:"permissions" example:"cases/read,config/write"`
 	// The timezones that are configured for this server.
 	Timezones []string `json:"timezones" example:"Africa/Abidjan"`
 	// The server token; unavailable to API clients

@@ -406,6 +406,15 @@ test('isMyUser', () => {
   expect(app.isMyUser()).toBe(false);
 });
 
+test('userHasPerm', () => {
+  expect(app.userHasPerm('config/write')).toBe(false);
+
+  app.permissions = ['cases/read', 'config/write'];
+  expect(app.userHasPerm('config/write')).toBe(true);
+  expect(app.userHasPerm('config/read')).toBe(false);
+  app.permissions = [];
+});
+
 test('loadServerSettings', async () => {
   app.subgrids = [];
   app.gridInfo = {};
@@ -425,7 +434,14 @@ test('loadServerSettings', async () => {
     },
     elasticVersion: 'myElasticVersion',
     timezones: ['UTC'],
-    userId: 'myUserId'
+    userId: 'myUserId',
+    permissions: ['cases/read', 'config/write'],
+  };
+
+  let permittedInCallback = null;
+  app.parameterSection = 'casesEnabled';
+  app.parameterCallback = () => {
+    permittedInCallback = app.userHasPerm('config/write');
   };
 
   expect(app.casesEnabled).toBe(false);
@@ -453,6 +469,16 @@ test('loadServerSettings', async () => {
   expect(app.detectionsEnabled).toBe(true);
   expect(app.papi.defaults.headers.common['X-Srv-Token']).toBe('xyz');
   expect(app.gridInfo['']).toBe(fakeInfo);
+  expect(permittedInCallback).toBe(true);
+
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  app.loadServerSettingsTime = 0;
+  resetPapi();
+  mockPapi("get", {data: {...fakeInfo, permissions: ['cases/read', 'config/read']}});
+  await app.loadServerSettings(true);
+  expect(app.userHasPerm('config/write')).toBe(false);
+  expect(app.userHasPerm('config/read')).toBe(true);
+  app.permissions = [];
 });
 
 test('localizeMessage', () => {

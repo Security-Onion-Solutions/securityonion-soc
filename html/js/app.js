@@ -296,6 +296,7 @@ $(document).ready(function () {
           loadServerSettingsTime: 0,
           lastAgenticParamsJson: null,
           user: null,
+          permissions: [],
           username: '',
           maximizedParent: null,
           maximizedOrigWidth: null,
@@ -696,6 +697,7 @@ $(document).ready(function () {
                   // If we didn't do this then navigating to Grid and back to OnionAI, for example, would revert to showing the old models.
                   this.subscribe('assistant:agentic', this.updateAgenticParams);
 
+                  this.permissions = response.data.permissions;
                   this.user = await this.getUserById(response.data.userId);
                   if (this.user) {
                     this.username = this.user.email;
@@ -1894,6 +1896,9 @@ $(document).ready(function () {
           if (!user) return false;
 
           return user.roles.indexOf(role) != -1;
+        },
+        userHasPerm(permission) {
+          return this.permissions.includes(permission);
         },
         updateStatus(status) {
           if (status) {

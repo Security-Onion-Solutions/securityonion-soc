@@ -168,6 +168,22 @@ func (server *Server) CheckAuthorized(ctx context.Context, operation string, tar
 	return err
 }
 
+// Returns the effective permissions (target/operation) of the requestor, matching what CheckAuthorized allows, sorted.
+func (server *Server) GetRequestorPermissions(ctx context.Context) []string {
+	if server.Authorizer == nil {
+		if server.Config != nil && server.Config.DeveloperEnabled {
+			return rbac.AllPermissions()
+		}
+		return []string{}
+	}
+
+	if server.Rolestore == nil {
+		return []string{}
+	}
+
+	return server.Rolestore.GetRequestorPermissions(ctx)
+}
+
 func (server *Server) TryGetUser(ctx context.Context) (*model.User, error) {
 	requestorID := ctx.Value(web.ContextKeyRequestorId).(string)
 	if requestorID == AGENT_ID {
