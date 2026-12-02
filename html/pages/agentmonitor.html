@@ -1,5 +1,5 @@
 <v-container v-if="!paramsLoaded" fluid data-aid="agentmonitor_loading_parameters"></v-container>
-<v-container v-else-if="assistantEnabled && agentic && $root.canReadAutomations()" fluid data-aid="agentmonitor_screen">
+<v-container v-else-if="assistantEnabled && agentic && $root.userHasPerm('automations/read')" fluid data-aid="agentmonitor_screen">
   <v-row align="center" class="no-print" style="gap: 8px; flex-wrap: nowrap;">
     <v-col style="flex: 0 0 auto;" class="pa-0 align-self-end" id="agentmonitor-breadcrumbs">
       <v-breadcrumbs :items="breadcrumbs()" density="compact" class="py-0">
@@ -146,7 +146,7 @@
             <div class="d-flex align-center ga-3 px-4 pb-3">
               <v-chip size="small" :color="stateColor(runCardState(run))" :variant="stateColor(runCardState(run)) ? 'flat' : 'tonal'" :data-aid="'agentmonitor_run_state_' + run.id">{{ stateLabel(runCardState(run)) }}</v-chip>
               <v-spacer></v-spacer>
-              <v-btn v-if="$root.isUserAdmin()" variant="text" color="error" size="small" prepend-icon="fa-stop" @click.stop="openStopRun(run, $event)"
+              <v-btn v-if="$root.userHasPerm('config/write')" variant="text" color="error" size="small" prepend-icon="fa-stop" @click.stop="openStopRun(run, $event)"
                 :aria-disabled="stopPending[run.id] ? 'true' : 'false'" :aria-label="runStopLabel(run)" :title="i18n.automationStop" :data-aid="'agentmonitor_run_stop_' + run.id">{{ i18n.automationStop }}</v-btn>
             </div>
           </v-card>
@@ -188,10 +188,10 @@
               <td class="text-right agentmonitor-elapsed" :title="i18n.agentMonitorInStateHelp">{{ formatElapsed(inStateMs(item)) }}</td>
               <td class="text-right agentmonitor-elapsed">{{ formatElapsed(elapsedMs(item)) }}</td>
               <td>
-                <router-link v-if="liveSessionOf(item)" :to="buildSessionLink(item.id, liveSessionOf(item))" class="no-print" style="text-decoration: none" data-aid="agentmonitor_watch_item" :title="i18n.agentMonitorWatch" :aria-label="i18n.agentMonitorWatch + ' - ' + item.automationName">
+                <router-link v-if="liveSessionOf(item) && $root.userHasPerm('assistant/read_authored')" :to="buildSessionLink(item.id, liveSessionOf(item))" class="no-print" style="text-decoration: none" data-aid="agentmonitor_watch_item" :title="i18n.agentMonitorWatch" :aria-label="i18n.agentMonitorWatch + ' - ' + item.automationName">
                   <v-icon class="mr-2 theme-icon">fa-binoculars</v-icon>
                 </router-link>
-                <span v-else class="text-disabled" :title="i18n.agentMonitorNotStarted">&mdash;</span>
+                <span v-else-if="!liveSessionOf(item)" class="text-disabled" :title="i18n.agentMonitorNotStarted">&mdash;</span>
               </td>
             </tr>
           </template>
@@ -240,7 +240,7 @@
           <template #item="{ item, isExpanded, toggleExpand, internalItem }">
             <tr :class="{'seamless-expanded-row': isExpanded(internalItem), 'main-row': true}" :data-aid="'agentmonitor_history_run_' + item.id">
               <td>
-                <v-btn icon variant="text" size="small" @click.stop="onToggleRun(item, isExpanded(internalItem), toggleExpand, internalItem)" :aria-expanded="isExpanded(internalItem)" :aria-label="i18n.agentMonitorRunDetails" data-aid="agentmonitor_history_expand_run">
+                <v-btn v-if="$root.userHasPerm('events/read')" icon variant="text" size="small" @click.stop="onToggleRun(item, isExpanded(internalItem), toggleExpand, internalItem)" :aria-expanded="isExpanded(internalItem)" :aria-label="i18n.agentMonitorRunDetails" data-aid="agentmonitor_history_expand_run">
                   <v-icon v-if="isExpanded(internalItem)">fa-angle-down</v-icon>
                   <v-icon v-else>fa-angle-right</v-icon>
                 </v-btn>
@@ -300,10 +300,10 @@
                       <td class="text-right">{{ $root.formatDateTime(item.updateTime) }}</td>
                       <td class="text-right">{{ formatElapsed(elapsedMs(item)) }}</td>
                       <td>
-                        <router-link v-if="liveSessionOf(item)" :to="buildSessionLink(item.id, liveSessionOf(item))" class="no-print" style="text-decoration: none" data-aid="agentmonitor_open_history_item" :title="i18n.agentMonitorViewItem" :aria-label="i18n.agentMonitorViewItem + ' - ' + item.automationName">
+                        <router-link v-if="liveSessionOf(item) && $root.userHasPerm('assistant/read_authored')" :to="buildSessionLink(item.id, liveSessionOf(item))" class="no-print" style="text-decoration: none" data-aid="agentmonitor_open_history_item" :title="i18n.agentMonitorViewItem" :aria-label="i18n.agentMonitorViewItem + ' - ' + item.automationName">
                           <v-icon class="mr-2 theme-icon">fa-binoculars</v-icon>
                         </router-link>
-                        <span v-else class="text-disabled">&mdash;</span>
+                        <span v-else-if="!liveSessionOf(item)" class="text-disabled">&mdash;</span>
                       </td>
                     </tr>
                   </template>
@@ -332,8 +332,9 @@
     <v-row v-else-if="!watchedTranscript()">
       <v-col class="section-panel" data-aid="agentmonitor_transcript_missing">
         <div class="d-flex flex-column align-center justify-center ga-2 py-8">
-          <div>{{ i18n.agentMonitorNoTranscript }}</div>
-          <v-btn variant="text" color="primary" :to="{ name: 'agentmonitor' }">{{ i18n.agentMonitorBackToFlight }}</v-btn>
+          <div v-if="!$root.userHasPerm('assistant/read_authored')" data-aid="agentmonitor_transcript_no_access">{{ i18n.agentMonitorNoTranscriptAccess }}</div>
+          <div v-else>{{ i18n.agentMonitorNoTranscript }}</div>
+          <v-btn variant="text" color="primary" :to="{ name: 'agentmonitor' }" data-aid="agentmonitor_transcript_back_button">{{ i18n.agentMonitorBackToFlight }}</v-btn>
         </div>
       </v-col>
     </v-row>
@@ -367,7 +368,7 @@
   <div class="d-flex flex-column align-center justify-center ga-2 agentstudio-notice">
     <div class="my-8 d-flex align-center ga-2">
       <div>{{ i18n.assistantDisabled }}</div>
-      <router-link v-if="$root.isUserAdmin()" :to="{name: 'config', query: {s: 'soc.config.server.client.assistant.enabled'}}" class="no-print text-decoration-none" data-aid="agentmonitor_config_entry_enabled" :aria-label="i18n.ariaVisitConfigEntry">
+      <router-link v-if="canOpenConfigEntry()" :to="{name: 'config', query: {s: 'soc.config.server.client.assistant.enabled'}}" class="no-print text-decoration-none" data-aid="agentmonitor_config_entry_enabled" :aria-label="i18n.ariaVisitConfigEntry">
         <v-icon class="mr-2 theme-icon" :title="i18n.visitConfigEntry">fa-gear</v-icon>
       </router-link>
     </div>
@@ -377,7 +378,7 @@
   <div class="d-flex flex-column align-center justify-center ga-2 agentstudio-notice">
     <div class="my-8 d-flex align-center ga-2">
       <div>{{ i18n.agenticDisabled }}</div>
-      <router-link v-if="$root.isUserAdmin()" :to="{name: 'config', query: {s: 'soc.config.server.modules.assistant.agentic'}}" class="no-print text-decoration-none" data-aid="agentmonitor_config_entry_agentic" :aria-label="i18n.ariaVisitConfigEntry">
+      <router-link v-if="canOpenConfigEntry()" :to="{name: 'config', query: {s: 'soc.config.server.modules.assistant.agentic'}}" class="no-print text-decoration-none" data-aid="agentmonitor_config_entry_agentic" :aria-label="i18n.ariaVisitConfigEntry">
         <v-icon class="mr-2 theme-icon" :title="i18n.visitConfigEntry">fa-gear</v-icon>
       </router-link>
     </div>

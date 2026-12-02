@@ -1879,12 +1879,6 @@ $(document).ready(function () {
         canReadInvestigations(user = null) {
           return this.canReadOnionAi(user);
         },
-        canWriteOwnMemories(user = null) {
-          return this.canWriteOnionAi(user);
-        },
-        canWriteAllMemories(user = null) {
-          return this.isUserAdmin(user);
-        },
         isMyUser(user) {
           return user != null && this.user != null && user.id == this.user.id;
         },

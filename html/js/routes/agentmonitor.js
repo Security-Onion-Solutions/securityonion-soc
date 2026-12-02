@@ -223,7 +223,7 @@ routes.push({ path: '/agentmonitor/:itemId?/:sessionId?', name: 'agentmonitor', 
       this.agentic = params.agentic || false;
       this.agentMapping = params.agentMapping || {};
       this.paramsLoaded = true;
-      if (this.assistantEnabled && this.agentic && this.$root.canReadAutomations()) {
+      if (this.assistantEnabled && this.agentic && this.$root.userHasPerm('automations/read')) {
         this.loadLocalSettings();
         this.applyRoute();
         this.loadData();
@@ -260,7 +260,7 @@ routes.push({ path: '/agentmonitor/:itemId?/:sessionId?', name: 'agentmonitor', 
       if (!this.pendingRunId) return;
       const run = this.historyRuns.find(r => r.id === this.pendingRunId);
       this.pendingRunId = '';
-      if (!run) return;
+      if (!run || !this.$root.userHasPerm('events/read')) return;
       if (!this.expandedRuns.includes(run.id)) this.expandedRuns.push(run.id);
       this.loadRunItems(run);
     },
@@ -481,7 +481,7 @@ routes.push({ path: '/agentmonitor/:itemId?/:sessionId?', name: 'agentmonitor', 
     },
 
     async loadTranscript(sessionId, background = false) {
-      if (!sessionId) return;
+      if (!sessionId || !this.$root.userHasPerm('assistant/read_authored')) return;
       if (!background) this.transcriptLoading = true;
       try {
         const response = await this.$root.papi.get('assistant/sessions/' + encodeURIComponent(sessionId));
@@ -641,9 +641,12 @@ routes.push({ path: '/agentmonitor/:itemId?/:sessionId?', name: 'agentmonitor', 
       if (item.error) rows.push({ key: this.i18n.error, value: item.error });
       return rows;
     },
-    // Agent Studio stays admin-only.
+    // The Config page loads its settings with config/read.
+    canOpenConfigEntry() {
+      return this.$root.userHasPerm('config/read') && this.$root.userHasPerm('config/write');
+    },
     automationConfigLink(item) {
-      if (!item.automationId || !this.$root.isUserAdmin()) return null;
+      if (!item.automationId || !this.$root.userHasPerm('assistant/read')) return null;
       return { name: 'agentstudio', query: { tab: 'automations', automation: item.automationId } };
     },
     kvRows(obj) {
