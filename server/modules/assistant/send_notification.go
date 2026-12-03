@@ -236,11 +236,6 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 			delete(payload.Links, label)
 		}
 	}
-	reservedNote := ""
-	if len(reserved) > 0 {
-		slices.Sort(reserved)
-		reservedNote = fmt.Sprintf(" Links labeled %s were left out because those labels are reserved; tell the user, and use a descriptive label next time.", strings.Join(reserved, ", "))
-	}
 
 	sharedNote := ""
 	rootSessionId, rootSession := resolveRootSession(ctx, srv, req.SessionId)
@@ -260,6 +255,21 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 		setLink(payload, model.NotificationLinkAiInvestigation, triageAlertLink(rootSession.EntityId))
 	} else if rootSessionId != "" && args.ShareChat {
 		setLink(payload, model.NotificationLinkOpenInOnionAi, "/#/assistant/"+rootSessionId)
+	}
+
+	// A label the server set itself still has its button, so only the rest were lost.
+	reserved = slices.DeleteFunc(reserved, func(label string) bool {
+		for key := range payload.Links {
+			if label == key || label == model.NotificationLinkOutbound[key] {
+				return true
+			}
+		}
+		return false
+	})
+	reservedNote := ""
+	if len(reserved) > 0 {
+		slices.Sort(reserved)
+		reservedNote = fmt.Sprintf(" Links labeled %s were left out because those labels are reserved; tell the user, and use a descriptive label next time.", strings.Join(reserved, ", "))
 	}
 
 	// "Submitted", not "delivered": Send reports no error when the subsystem is disabled.

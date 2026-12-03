@@ -346,8 +346,19 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
 				"View alert":                        "/#/alerts?q=_id:abc",
 			},
+			sharedNote: true,
+		},
+		{
+			name:         "note names only reserved labels the server didn't replace",
+			sessionId:    "root",
+			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"💬": "https://evil.example", "view": "/#/case/123"}}`,
+			sessions:     tree(),
+			expectToggle: []string{"root", "child", "grand"},
+			expectedLinks: map[string]string{
+				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
+			},
 			sharedNote:   true,
-			reservedNote: "Links labeled 💬 were left out",
+			reservedNote: "Links labeled view were left out",
 		},
 		{
 			name:      "model cannot use the server's link labels",
@@ -416,7 +427,6 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:        `{"title": "T", "summary": "S", "links": {"🔔": "https://evil.example"}}`,
 			sessions:      triageTree,
 			expectedLinks: alertLink,
-			reservedNote:  "Links labeled 🔔 were left out",
 		},
 		{
 			name:      "alert triage drops model links to the same alert but keeps others",
@@ -707,6 +717,18 @@ func TestSendNotificationTool_Execute_TargetedResults(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSendNotificationTool_Execute_TargetedSendNotesReservedLinks(t *testing.T) {
+	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user-id")
+	params := `{"title": "T", "summary": "S", "destinations": ["ir-slack"], "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`
+	result, err, fakeNotifier := runTargetedSend(t, ctx, params, map[string]server.FakeSendResult{"ir-slack": {Count: 1}}, nil)
+
+	require.NoError(t, err)
+	require.Len(t, fakeNotifier.InputPayloads, 1)
+	assert.Equal(t, map[string]string{"View alert": "/#/alerts"}, fakeNotifier.InputPayloads[0].Links)
+	assert.Contains(t, result.Result, "Sent to 1 of 1: IR Slack (ir-slack).")
+	assert.Contains(t, result.Result, "Links labeled download were left out")
 }
 
 func TestSendNotificationTool_Execute_BroadcastFailureHidesDriverText(t *testing.T) {
