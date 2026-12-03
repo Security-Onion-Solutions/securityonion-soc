@@ -1185,6 +1185,112 @@ test('showWarning', () => {
   expect(app.warningMessage.length).toBe(longString.length);
 });
 
+test('announce', () => {
+  jest.useFakeTimers();
+
+  app.alertAnnouncement = 'Same & link';
+  app.announce('<b>Same</b> &amp; <a href="#">link</a>', true);
+  expect(app.alertAnnouncement).toBe(''); // cleared before the new text so repeats are re-read
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Same & link');
+
+  // A newer message replaces one still pending.
+  app.announce('first', true);
+  app.announce('second', true);
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('second');
+
+  // Regions are independent.
+  app.announce('status', false);
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('status');
+  expect(app.alertAnnouncement).toBe('second');
+
+  app.announce(null, false);
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('');
+
+  app.announce(42, false);
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('42');
+
+  jest.useRealTimers();
+});
+
+test('muteSnackbarLiveRegion', () => {
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = '<div class="v-snackbar__content" role="status" aria-live="polite">msg</div><div role="status">other</div>';
+
+  app.muteSnackbarLiveRegion({ el: wrapper });
+
+  const content = wrapper.querySelector('.v-snackbar__content');
+  expect(content.getAttribute('role')).toBe('status'); // kept: e2e tests select snackbars by it
+  expect(content.getAttribute('aria-live')).toBe('off');
+  expect(content.textContent).toBe('msg');
+  expect(wrapper.lastChild.hasAttribute('aria-live')).toBe(false);
+
+  expect(() => app.muteSnackbarLiveRegion({ el: null })).not.toThrow();
+});
+
+test('exposeAnnouncementsToModals', () => {
+  document.body.innerHTML = '<div id="d1" aria-modal="true"></div><div id="d2" aria-modal="true" aria-owns="x alert-announcement"></div><div id="d3" aria-modal="false"></div>';
+
+  app.exposeAnnouncementsToModals();
+  app.exposeAnnouncementsToModals();
+
+  expect(document.getElementById('d1').getAttribute('aria-owns')).toBe('alert-announcement status-announcement');
+  expect(document.getElementById('d2').getAttribute('aria-owns')).toBe('x alert-announcement status-announcement');
+  expect(document.getElementById('d3').hasAttribute('aria-owns')).toBe(false);
+
+  document.body.innerHTML = '';
+});
+
+test('announce exposes regions to open modals', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div id="dlg" aria-modal="true"></div>';
+
+  app.announce('in a dialog', true);
+  expect(document.getElementById('dlg').hasAttribute('aria-owns')).toBe(false);
+  jest.runAllTimers();
+  expect(document.getElementById('dlg').getAttribute('aria-owns')).toBe('alert-announcement status-announcement');
+  expect(app.alertAnnouncement).toBe('in a dialog');
+
+  document.body.innerHTML = '';
+  jest.useRealTimers();
+});
+
+test('banner helpers announce to screen readers', () => {
+  jest.useFakeTimers();
+  app.alertAnnouncement = '';
+  app.statusAnnouncement = '';
+  const showError = app.showError;
+  app.showError = global.origShowError || app.showError;
+
+  app.showError('Something failed');
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Something failed');
+
+  app.showWarning('<i>Careful</i>', true);
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Careful');
+
+  app.showInfo('Heads up');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('Heads up');
+
+  app.showTip('Saved');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('Saved');
+
+  app.showError({ name: 'CanceledError' });
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe(app.i18n.requestCanceled);
+  expect(app.alertAnnouncement).toBe('Careful');
+
+  app.showError = showError;
+  jest.useRealTimers();
+});
+
 test('hasSubgrids', () => {
   app.subgrids = null;
   expect(app.hasSubgrids()).toBe(false);

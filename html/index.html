@@ -299,7 +299,9 @@
               </div>
             </v-container>
           </v-overlay>
-          <v-snackbar id="error" location="top centered" :timeout="errorTimeout" v-model="error" color="error" data-aid="banner_error">
+          <div id="alert-announcement" class="d-sr-only" aria-live="assertive" aria-atomic="true" data-aid="banner_alert_announcement">{{ alertAnnouncement }}</div>
+          <div id="status-announcement" class="d-sr-only" aria-live="polite" aria-atomic="true" data-aid="banner_status_announcement">{{ statusAnnouncement }}</div>
+          <v-snackbar id="error" location="top centered" :timeout="errorTimeout" v-model="error" color="error" :content-props="{ onVnodeMounted: muteSnackbarLiveRegion }" data-aid="banner_error">
             <template #actions>
               <v-btn icon size="small" @click="error = false" data-aid="banner_error_close" :aria-label="i18n.ariaCloseError">
                 <v-icon>fa-times</v-icon>
@@ -318,7 +320,7 @@
               </router-link>
             </div>
           </v-snackbar>
-          <v-snackbar id="warning" location="center top" rounded :timeout="warningTimeout" v-model="warning" color="warning" data-aid="banner_warning">
+          <v-snackbar id="warning" location="center top" rounded :timeout="warningTimeout" v-model="warning" color="warning" :content-props="{ onVnodeMounted: muteSnackbarLiveRegion }" data-aid="banner_warning">
             <template #actions>
               <v-btn icon small @click="warning = false" data-aid="banner_warning_close" :aria-label="i18n.ariaCloseWarning">
                 <v-icon>fa-times</v-icon>
@@ -326,8 +328,8 @@
             </template>
             <div class="warning-message" v-html="warningMessage"></div>
           </v-snackbar>
-          <v-alert dismissible type="info" icon="fa-info" v-model="info" transition="scale-transition" v-html="infoMessage" data-aid="banner_info"></v-alert>
-          <v-snackbar id="tip" location="center top" rounded close :timeout="currentTipTimeout" v-model="tip" color="info" data-aid="banner_tip">
+          <v-alert dismissible type="info" icon="fa-info" v-model="info" transition="scale-transition" v-html="infoMessage" role="none" data-aid="banner_info"></v-alert>
+          <v-snackbar id="tip" location="center top" rounded close :timeout="currentTipTimeout" v-model="tip" color="info" :content-props="{ onVnodeMounted: muteSnackbarLiveRegion }" data-aid="banner_tip">
             <template #actions="{ attrs }">
               <v-btn icon variant="text" size="small" v-bind="attrs" @click="tip = false" data-aid="banner_tip_close" :aria-label="i18n.ariaCloseTip">
                 <v-icon>fa-times</v-icon>
