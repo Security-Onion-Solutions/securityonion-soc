@@ -15,6 +15,9 @@ type Rolestore interface {
 	GetAssignments(ctx context.Context) (map[string][]string, error)
 	GetRolesForAuthId(ctx context.Context, id string) (error, []string)
 
+	// Returns the effective permissions (target/operation) of the requesting user or API client, sorted.
+	GetRequestorPermissions(ctx context.Context) []string
+
 	/**
 	 * Return only top-level roles (roles that are not a child of another role.
 	 */

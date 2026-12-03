@@ -371,15 +371,6 @@ test('isUserAdmin', async () => {
   expect(app.isUserAdmin()).toBe(true);
 });
 
-test('memory write permissions mirror the built-in roles', () => {
-  const role = (r) => ({ id: '123', roles: [r] });
-  expect(app.canWriteOwnMemories(role('analyst'))).toBe(true);
-  expect(app.canWriteOwnMemories(role('superuser'))).toBe(true);
-  expect(app.canWriteOwnMemories(role('auditor'))).toBe(false);
-  expect(app.canWriteAllMemories(role('superuser'))).toBe(true);
-  expect(app.canWriteAllMemories(role('analyst'))).toBe(false);
-});
-
 test('Onion AI permissions mirror the built-in roles', () => {
   const role = (r) => ({ id: '123', roles: [r] });
   for (const r of ['analyst', 'auditor', 'superuser']) {
@@ -406,6 +397,15 @@ test('isMyUser', () => {
   expect(app.isMyUser()).toBe(false);
 });
 
+test('userHasPerm', () => {
+  expect(app.userHasPerm('config/write')).toBe(false);
+
+  app.permissions = ['cases/read', 'config/write'];
+  expect(app.userHasPerm('config/write')).toBe(true);
+  expect(app.userHasPerm('config/read')).toBe(false);
+  app.permissions = [];
+});
+
 test('loadServerSettings', async () => {
   app.subgrids = [];
   app.gridInfo = {};
@@ -425,7 +425,14 @@ test('loadServerSettings', async () => {
     },
     elasticVersion: 'myElasticVersion',
     timezones: ['UTC'],
-    userId: 'myUserId'
+    userId: 'myUserId',
+    permissions: ['cases/read', 'config/write'],
+  };
+
+  let permittedInCallback = null;
+  app.parameterSection = 'casesEnabled';
+  app.parameterCallback = () => {
+    permittedInCallback = app.userHasPerm('config/write');
   };
 
   expect(app.casesEnabled).toBe(false);
@@ -453,6 +460,31 @@ test('loadServerSettings', async () => {
   expect(app.detectionsEnabled).toBe(true);
   expect(app.papi.defaults.headers.common['X-Srv-Token']).toBe('xyz');
   expect(app.gridInfo['']).toBe(fakeInfo);
+  expect(permittedInCallback).toBe(true);
+
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  app.loadServerSettingsTime = 0;
+  resetPapi();
+  mockPapi("get", {data: {...fakeInfo, permissions: ['cases/read', 'config/read']}});
+  await app.loadServerSettings(true);
+  expect(app.userHasPerm('config/write')).toBe(false);
+  expect(app.userHasPerm('config/read')).toBe(true);
+  app.permissions = [];
+});
+
+test('a failed background info refresh keeps the permission list', async () => {
+  app.permissions = ['automations/read', 'assistant/read'];
+  app.loadServerSettingsTime = 0;
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  resetPapi();
+  const get = mockPapi("get", null, new Error('boom'));
+
+  await app.loadServerSettings(true);
+
+  expect(get).toHaveBeenCalled();
+  expect(app.permissions).toEqual(['automations/read', 'assistant/read']);
+  expect(app.userHasPerm('automations/read')).toBe(true);
+  app.permissions = [];
 });
 
 test('localizeMessage', () => {

@@ -386,6 +386,7 @@ const i18n = {
       agentMonitorStarted: 'Started',
       agentMonitorWatch: 'Watch',
       agentMonitorNoTranscript: 'No transcript retained for this attempt.',
+      agentMonitorNoTranscriptAccess: 'You do not have permission to view this transcript. Contact your Security Onion administrator.',
       agentMonitorNotStarted: 'No session has started for this item yet.',
       agentMonitorBackToFlight: 'Back to in-flight work',
       agentMonitorNoAccess: 'You do not have permission to view automation activity. Contact your Security Onion administrator.',
