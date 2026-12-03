@@ -1187,33 +1187,44 @@ test('showWarning', () => {
 
 test('announce', () => {
   jest.useFakeTimers();
+  app.error = true;
+  app.warning = true;
+  app.tip = true;
 
   app.alertAnnouncement = 'Same & link';
-  app.announce('<b>Same</b> &amp; <a href="#">link</a>', true);
+  app.announce('<b>Same</b> &amp; <a href="#">link</a>', 'error');
   expect(app.alertAnnouncement).toBe(''); // cleared before the new text so repeats are re-read
   jest.runAllTimers();
   expect(app.alertAnnouncement).toBe('Same & link');
 
-  // A newer message replaces one still pending.
-  app.announce('first', true);
-  app.announce('second', true);
+  // A newer message replaces one still pending, even from the other banner sharing the region.
+  app.announce('first', 'error');
+  app.announce('second', 'warning');
   jest.runAllTimers();
   expect(app.alertAnnouncement).toBe('second');
 
   // Regions are independent.
-  app.announce('status', false);
+  app.announce('status', 'tip');
   jest.runAllTimers();
   expect(app.statusAnnouncement).toBe('status');
   expect(app.alertAnnouncement).toBe('second');
 
-  app.announce(null, false);
+  app.announce(null, 'tip');
   jest.runAllTimers();
   expect(app.statusAnnouncement).toBe('');
 
-  app.announce(42, false);
+  app.announce(42, 'tip');
   jest.runAllTimers();
   expect(app.statusAnnouncement).toBe('42');
 
+  // Hidden in the same tick, so no watcher ever runs: the timer itself stays silent.
+  app.announce('hidden', 'warning');
+  app.warning = false;
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('');
+
+  app.error = false;
+  app.tip = false;
   jest.useRealTimers();
 });
 
@@ -1266,59 +1277,77 @@ test('exposeAnnouncementsToModals', () => {
 
 test('clearClosedAnnouncements', () => {
   jest.useFakeTimers();
+  const show = (banner, text) => {
+    app[banner] = true;
+    app.announce(text, banner);
+    jest.runAllTimers();
+  };
 
-  app.error = true;
-  app.warning = false;
-  app.info = false;
-  app.tip = true;
-  app.alertAnnouncement = 'err';
-  app.statusAnnouncement = 'tip';
-  app.clearClosedAnnouncements();
-  expect(app.alertAnnouncement).toBe('err');
-  expect(app.statusAnnouncement).toBe('tip');
-
+  // Error and warning share a region; closing the one not being read keeps the text.
+  show('error', 'err');
+  show('warning', 'warn');
+  show('tip', 'tip');
   app.error = false;
-  app.warning = true;
   app.clearClosedAnnouncements();
-  expect(app.alertAnnouncement).toBe('err');
-
+  expect(app.alertAnnouncement).toBe('warn');
+  expect(app.statusAnnouncement).toBe('tip');
   app.warning = false;
-  app.tip = false;
   app.clearClosedAnnouncements();
   expect(app.alertAnnouncement).toBe('');
+
+  // Closing the one being read clears it, even though the error stays open.
+  show('error', 'err');
+  show('warning', 'warn');
+  app.warning = false;
+  app.clearClosedAnnouncements();
+  expect(app.error).toBe(true);
+  expect(app.alertAnnouncement).toBe('');
+  expect(app.statusAnnouncement).toBe('tip');
+  app.error = false;
+
+  app.tip = false;
+  app.clearClosedAnnouncements();
   expect(app.statusAnnouncement).toBe('');
 
-  // A banner hidden before its announcement lands is never announced.
-  app.error = true;
-  app.announce('gone', true);
+  // Same on the status region: info read over an open tip, then closed.
+  show('tip', 'tip');
+  show('info', 'info');
+  app.info = false;
+  app.clearClosedAnnouncements();
+  expect(app.statusAnnouncement).toBe('');
+
+  // startLoading() hides the error before its text lands; nothing is read.
+  show('error', 'old');
+  app.announce('gone', 'error');
   app.startLoading();
-  app.clearClosedAnnouncements(); // what the error watcher does
   jest.runAllTimers();
   expect(app.error).toBe(false);
   expect(app.alertAnnouncement).toBe('');
 
-  // Still announced when nothing hides the banner.
-  app.error = true;
-  app.announce('kept', true);
-  app.clearClosedAnnouncements();
-  jest.runAllTimers();
-  expect(app.alertAnnouncement).toBe('kept');
-
-  app.error = false;
+  app.tip = false;
   app.loading = false;
   jest.useRealTimers();
+});
+
+test('banner flags are watched to clear closed announcements', () => {
+  const watch = app.$options.watch;
+  ['error', 'warning', 'info', 'tip'].forEach(banner => {
+    expect(watch[banner]).toBe('clearClosedAnnouncements');
+  });
 });
 
 test('announce exposes regions to open modals', () => {
   jest.useFakeTimers();
   document.body.innerHTML = '<div id="dlg" class="v-overlay v-overlay--active" aria-modal="true"></div>';
 
-  app.announce('in a dialog', true);
+  app.error = true;
+  app.announce('in a dialog', 'error');
   expect(document.getElementById('dlg').hasAttribute('aria-owns')).toBe(false);
   jest.runAllTimers();
   expect(document.getElementById('dlg').getAttribute('aria-owns')).toBe('alert-announcement status-announcement');
   expect(app.alertAnnouncement).toBe('in a dialog');
 
+  app.error = false;
   document.body.innerHTML = '';
   jest.useRealTimers();
 });
