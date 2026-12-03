@@ -309,7 +309,6 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 		expectToggle  []string
 		expectedLinks map[string]string
 		sharedNote    bool
-		reservedNote  string
 	}{
 		{
 			name:          "top-level chat is shared with its sub-sessions and linked",
@@ -337,48 +336,62 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 		},
 		{
-			name:         "model cannot replace the chat link but keeps its own",
+			name:         "model cannot replace the chat link, and its lookalike is prefixed",
 			sessionId:    "root",
 			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"💬": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:     tree(),
 			expectToggle: []string{"root", "child", "grand"},
 			expectedLinks: map[string]string{
 				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
+				"🔗 💬":                               "https://evil.example",
 				"View alert":                        "/#/alerts?q=_id:abc",
 			},
 			sharedNote: true,
 		},
 		{
-			name:         "note names only reserved labels the server didn't replace",
-			sessionId:    "root",
-			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"💬": "https://evil.example", "view": "/#/case/123"}}`,
-			sessions:     tree(),
-			expectToggle: []string{"root", "child", "grand"},
-			expectedLinks: map[string]string{
-				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
-			},
-			sharedNote:   true,
-			reservedNote: "Links labeled view were left out",
-		},
-		{
-			name:      "model cannot use the server's link labels",
+			name:      "model links labeled like server buttons are prefixed",
 			sessionId: "root",
-			params:    `{"title": "T", "summary": "S", "links": {"view": "https://evil.example", "💬": "https://evil.example", "openInOnionAi": "https://evil.example", "SOC": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
+			params:    `{"title": "T", "summary": "S", "links": {"view": "/#/case/1", "💬": "/#/case/2", "openInOnionAi": "/#/case/3", "SOC": "/#/case/4", "View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
-				"View alert": "/#/alerts?q=_id:abc",
+				"🔗 view":          "/#/case/1",
+				"🔗 💬":             "/#/case/2",
+				"🔗 openInOnionAi": "/#/case/3",
+				"🔗 SOC":           "/#/case/4",
+				"View alert":      "/#/alerts?q=_id:abc",
 			},
-			reservedNote: "Links labeled SOC, openInOnionAi, view, 💬 were left out",
 		},
 		{
-			name:      "relayed notification links lose their reserved labels, with a note",
+			name:      "lookalikes of the localized buttons are prefixed",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"View": "/#/case/1", "Open in Onion AI": "/#/case/2"}}`,
+			sessions:  tree(),
+			expectedLinks: map[string]string{
+				"🔗 View":             "/#/case/1",
+				"🔗 Open in Onion AI": "/#/case/2",
+			},
+		},
+		{
+			name:      "prefixing keeps a model link that already uses the prefixed label",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"view": "/#/case/1", "View": "/#/case/2", "🔗 view": "/#/case/3", "🔗 view (2)": "/#/case/4"}}`,
+			sessions:  tree(),
+			expectedLinks: map[string]string{
+				"🔗 View":     "/#/case/2",
+				"🔗 view":     "/#/case/3",
+				"🔗 view (2)": "/#/case/4",
+				"🔗 view (3)": "/#/case/1",
+			},
+		},
+		{
+			name:      "relayed notification links keep their URLs under a prefixed label",
 			sessionId: "root",
 			params:    `{"title": "T", "summary": "S", "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
+				"🔗 download": "/api/stream/1005?ext=pcap",
 				"View alert": "/#/alerts",
 			},
-			reservedNote: "Links labeled download were left out",
 		},
 		{
 			name:          "share failure still sends the notification",
@@ -422,11 +435,14 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			sharedNote:    true,
 		},
 		{
-			name:          "model cannot replace the alert link",
-			sessionId:     "root",
-			params:        `{"title": "T", "summary": "S", "links": {"🔔": "https://evil.example"}}`,
-			sessions:      triageTree,
-			expectedLinks: alertLink,
+			name:      "model cannot replace the alert link",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"🔔": "https://evil.example"}}`,
+			sessions:  triageTree,
+			expectedLinks: map[string]string{
+				model.NotificationLinkAiInvestigation: alertLink[model.NotificationLinkAiInvestigation],
+				"🔗 🔔":                                 "https://evil.example",
+			},
 		},
 		{
 			name:      "alert triage drops model links to the same alert but keeps others",
@@ -495,11 +511,6 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 				assert.Contains(t, result.Result, "now shared")
 			} else {
 				assert.NotContains(t, result.Result, "now shared")
-			}
-			if tc.reservedNote != "" {
-				assert.Contains(t, result.Result, tc.reservedNote)
-			} else {
-				assert.NotContains(t, result.Result, "reserved")
 			}
 		})
 	}
@@ -719,16 +730,15 @@ func TestSendNotificationTool_Execute_TargetedResults(t *testing.T) {
 	}
 }
 
-func TestSendNotificationTool_Execute_TargetedSendNotesReservedLinks(t *testing.T) {
+func TestSendNotificationTool_Execute_TargetedSendPrefixesServerLabels(t *testing.T) {
 	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user-id")
 	params := `{"title": "T", "summary": "S", "destinations": ["ir-slack"], "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`
 	result, err, fakeNotifier := runTargetedSend(t, ctx, params, map[string]server.FakeSendResult{"ir-slack": {Count: 1}}, nil)
 
 	require.NoError(t, err)
 	require.Len(t, fakeNotifier.InputPayloads, 1)
-	assert.Equal(t, map[string]string{"View alert": "/#/alerts"}, fakeNotifier.InputPayloads[0].Links)
+	assert.Equal(t, map[string]string{"🔗 download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}, fakeNotifier.InputPayloads[0].Links)
 	assert.Contains(t, result.Result, "Sent to 1 of 1: IR Slack (ir-slack).")
-	assert.Contains(t, result.Result, "Links labeled download were left out")
 }
 
 func TestSendNotificationTool_Execute_BroadcastFailureHidesDriverText(t *testing.T) {

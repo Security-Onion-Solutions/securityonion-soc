@@ -67,6 +67,20 @@ func TestIsServerNotificationLink(t *testing.T) {
 	assert.True(t, IsServerNotificationLink(NotificationLinkGrid))
 	assert.True(t, IsServerNotificationLink("SOC"))
 	assert.False(t, IsServerNotificationLink("View alert"))
-	assert.False(t, IsServerNotificationLink("View"))
 	assert.False(t, IsServerNotificationLink(""))
+}
+
+func TestIsServerNotificationLink_Lookalikes(t *testing.T) {
+	assert.True(t, IsServerNotificationLink("View"))
+	assert.True(t, IsServerNotificationLink(" DOWNLOAD "))
+	assert.True(t, IsServerNotificationLink("AI Investigation"))
+	assert.True(t, IsServerNotificationLink("Open in Onion AI"))
+	assert.True(t, IsServerNotificationLink("soc"))
+	assert.True(t, IsServerNotificationLink("⬇"+string(rune(emojiPresentationSelector))))
+	assert.True(t, IsServerNotificationLink("💬"+string(rune(emojiTextSelector))))
+	assert.True(t, IsServerNotificationLink("View"+string(rune(0x200B))))
+	assert.True(t, IsServerNotificationLink("down"+string(rune(0x200D))+"load"))
+	assert.True(t, IsServerNotificationLink(string(rune(0x2060))+"SOC"))
+	assert.False(t, IsServerNotificationLink("🔗 view"))
+	assert.False(t, IsServerNotificationLink("Download PCAP"))
 }

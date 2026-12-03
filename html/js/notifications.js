@@ -18,7 +18,8 @@ const NOTIFICATION_LINK_KEYS = new Map([
   ['SOC', 'view'],
 ]);
 
-// Field names the server sets on PCAP, report, and alarm notifications, to i18n keys.
+// Field names the server sets on these sources' notifications (model.NotificationField*), to i18n keys.
+const NOTIFICATION_FIELD_SOURCES = ['pcap', 'report', 'metric'];
 const NOTIFICATION_FIELD_KEYS = new Map([
   ['jobId', 'job'],
   ['nodeId', 'metricsNode'],
@@ -193,8 +194,8 @@ rootMethods.push({
     return key ? this.i18n[key] : name;
   },
 
-  notificationFieldLabel(name) {
-    const key = NOTIFICATION_FIELD_KEYS.get(name);
+  notificationFieldLabel(name, source) {
+    const key = NOTIFICATION_FIELD_SOURCES.includes(source) && NOTIFICATION_FIELD_KEYS.get(name);
     return key ? this.i18n[key] : name;
   },
 

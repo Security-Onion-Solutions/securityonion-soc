@@ -26,6 +26,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// Marks a model link whose label reads like a server button; no server label contains it.
+const modelLinkPrefix = "🔗 "
+
 // Temporary: remove once deterministic automation actions send triage notifications.
 // The Alerts page measures a relative range from when the link is opened, not when it was
 // sent, so the window is wide enough to keep a notification useful for weeks.
@@ -124,7 +127,7 @@ func (t *SendNotificationTool) GetSchema() model.JSONSchema {
 				},
 				"links": {
 					Type:        "object",
-					Description: `Optional dict of link label:URL pointing back into SOC (e.g., {"View alert": "/#/alerts?q=_id:abc123"}). Use descriptive labels: the labels SOC uses for its own buttons, such as view, download or their emoji, are reserved and left out.`,
+					Description: `Optional dict of link label:URL pointing back into SOC (e.g., {"View alert": "/#/alerts?q=_id:abc123"}). Use descriptive labels: labels that read like SOC's own buttons, such as view or download, get a 🔗 prefix.`,
 				},
 			},
 			Required: []string{"title", "summary"},
@@ -228,13 +231,29 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 		Links:     stringifyValues(args.Links),
 	}
 
-	// Reserved for the server: SOC shows these labels as its own localized buttons.
-	var reserved []string
+	// SOC shows the server's labels as its own buttons, so model links that read like them are marked.
+	var relabeled []string
 	for label := range payload.Links {
 		if model.IsServerNotificationLink(label) {
-			reserved = append(reserved, label)
-			delete(payload.Links, label)
+			relabeled = append(relabeled, label)
 		}
+	}
+	if len(relabeled) > 0 {
+		// Sorted so a prefixed label that's already taken gets the same numbered suffix on every run.
+		slices.Sort(relabeled)
+		for _, label := range relabeled {
+			link := payload.Links[label]
+			delete(payload.Links, label)
+			target := modelLinkPrefix + label
+			for n := 2; ; n++ {
+				if _, taken := payload.Links[target]; !taken {
+					break
+				}
+				target = fmt.Sprintf("%s%s (%d)", modelLinkPrefix, label, n)
+			}
+			payload.Links[target] = link
+		}
+		logger.WithField("notificationRelabeledLinks", relabeled).Info("prefixed model link labels that match the server's own")
 	}
 
 	sharedNote := ""
@@ -257,21 +276,6 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 		setLink(payload, model.NotificationLinkOpenInOnionAi, "/#/assistant/"+rootSessionId)
 	}
 
-	// A label the server set itself still has its button, so only the rest were lost.
-	reserved = slices.DeleteFunc(reserved, func(label string) bool {
-		for key := range payload.Links {
-			if label == key || label == model.NotificationLinkOutbound[key] {
-				return true
-			}
-		}
-		return false
-	})
-	reservedNote := ""
-	if len(reserved) > 0 {
-		slices.Sort(reserved)
-		reservedNote = fmt.Sprintf(" Links labeled %s were left out because those labels are reserved; tell the user, and use a descriptive label next time.", strings.Join(reserved, ", "))
-	}
-
 	// "Submitted", not "delivered": Send reports no error when the subsystem is disabled.
 	submitted := fmt.Sprintf("Notification %q was submitted with severity %q (id %s).", title, severity, payload.ID)
 
@@ -286,7 +290,7 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 			}
 			failedNote = fmt.Sprintf(" Delivered to %d destination(s), but delivery to some others failed; tell the user, and don't resend.", sentCount)
 		}
-		result.Result = submitted + failedNote + severityNote + sharedNote + reservedNote
+		result.Result = submitted + failedNote + severityNote + sharedNote
 		return result, nil
 	}
 
@@ -294,7 +298,7 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 	if err != nil {
 		return nil, err
 	}
-	result.Result = submitted + " " + report + severityNote + sharedNote + reservedNote
+	result.Result = submitted + " " + report + severityNote + sharedNote
 
 	return result, nil
 }

@@ -107,17 +107,17 @@ func buildPcapCompletionNotification(ctx context.Context, srv *Server, job *mode
 	userEmail := resolveUserEmail(ctx, srv, job.UserId)
 
 	fields := make(map[string]string)
-	fields["jobId"] = strconv.Itoa(job.Id)
-	fields["nodeId"] = job.GetNodeId()
+	fields[model.NotificationFieldJobId] = strconv.Itoa(job.Id)
+	fields[model.NotificationFieldNodeId] = job.GetNodeId()
 	if userEmail != "" {
-		fields["user"] = userEmail
+		fields[model.NotificationFieldUser] = userEmail
 	}
 	if job.Size > 0 {
-		fields["size"] = strconv.Itoa(job.Size)
+		fields[model.NotificationFieldSize] = strconv.Itoa(job.Size)
 	}
 	if job.Filter != nil && len(job.Filter.Parameters) > 0 {
 		if timeframe, ok := job.Filter.Parameters["timeframe"].(string); ok && timeframe != "" {
-			fields["timeframe"] = timeframe
+			fields[model.NotificationFieldTimeframe] = timeframe
 		}
 	}
 
@@ -147,20 +147,20 @@ func buildReportCompletionNotification(ctx context.Context, srv *Server, job *mo
 	userEmail := resolveUserEmail(ctx, srv, job.UserId)
 
 	fields := make(map[string]string)
-	fields["jobId"] = strconv.Itoa(job.Id)
-	fields["nodeId"] = job.GetNodeId()
+	fields[model.NotificationFieldJobId] = strconv.Itoa(job.Id)
+	fields[model.NotificationFieldNodeId] = job.GetNodeId()
 	if userEmail != "" {
-		fields["user"] = userEmail
+		fields[model.NotificationFieldUser] = userEmail
 	}
 	if reportName != "" {
-		fields["report"] = reportName
+		fields[model.NotificationFieldReport] = reportName
 	}
 	if job.Size > 0 {
-		fields["size"] = strconv.Itoa(job.Size)
+		fields[model.NotificationFieldSize] = strconv.Itoa(job.Size)
 	}
 	if job.Filter != nil && len(job.Filter.Parameters) > 0 {
 		if timeframe, ok := job.Filter.Parameters["timeframe"].(string); ok && timeframe != "" {
-			fields["timeframe"] = timeframe
+			fields[model.NotificationFieldTimeframe] = timeframe
 		}
 	}
 

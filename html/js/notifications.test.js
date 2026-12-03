@@ -116,25 +116,31 @@ describe('notifications.js', () => {
 
   describe('notificationFieldLabel', () => {
     it('localizes the field names the server sets', () => {
-      expect(app.notificationFieldLabel('jobId')).toBe('Job');
-      expect(app.notificationFieldLabel('nodeId')).toBe('Node');
-      expect(app.notificationFieldLabel('user')).toBe('User');
-      expect(app.notificationFieldLabel('size')).toBe('Size');
-      expect(app.notificationFieldLabel('timeframe')).toBe('Time Range');
-      expect(app.notificationFieldLabel('report')).toBe('Report');
-      expect(app.notificationFieldLabel('Node')).toBe('Node');
-      expect(app.notificationFieldLabel('Metric')).toBe('Metric Datapoint');
-      expect(app.notificationFieldLabel('Operator')).toBe('Condition Operator');
-      expect(app.notificationFieldLabel('Threshold')).toBe('Threshold');
-      expect(app.notificationFieldLabel('Value')).toBe('Value');
-      expect(app.notificationFieldLabel('Duration')).toBe('Duration');
-      expect(app.notificationFieldLabel('Triggered')).toBe('Triggered');
+      expect(app.notificationFieldLabel('jobId', 'pcap')).toBe('Job');
+      expect(app.notificationFieldLabel('nodeId', 'pcap')).toBe('Node');
+      expect(app.notificationFieldLabel('user', 'pcap')).toBe('User');
+      expect(app.notificationFieldLabel('size', 'pcap')).toBe('Size');
+      expect(app.notificationFieldLabel('timeframe', 'pcap')).toBe('Time Range');
+      expect(app.notificationFieldLabel('report', 'report')).toBe('Report');
+      expect(app.notificationFieldLabel('Node', 'metric')).toBe('Node');
+      expect(app.notificationFieldLabel('Metric', 'metric')).toBe('Metric Datapoint');
+      expect(app.notificationFieldLabel('Operator', 'metric')).toBe('Condition Operator');
+      expect(app.notificationFieldLabel('Threshold', 'metric')).toBe('Threshold');
+      expect(app.notificationFieldLabel('Value', 'metric')).toBe('Value');
+      expect(app.notificationFieldLabel('Duration', 'metric')).toBe('Duration');
+      expect(app.notificationFieldLabel('Triggered', 'metric')).toBe('Triggered');
     });
 
     it('leaves other field names as-is', () => {
-      expect(app.notificationFieldLabel('src_ip')).toBe('src_ip');
-      expect(app.notificationFieldLabel('id')).toBe('id');
-      expect(app.notificationFieldLabel('toString')).toBe('toString');
+      expect(app.notificationFieldLabel('src_ip', 'pcap')).toBe('src_ip');
+      expect(app.notificationFieldLabel('id', 'metric')).toBe('id');
+      expect(app.notificationFieldLabel('toString', 'report')).toBe('toString');
+    });
+
+    it('leaves field names from other sources as-is', () => {
+      expect(app.notificationFieldLabel('Metric', 'agent_ai')).toBe('Metric');
+      expect(app.notificationFieldLabel('user', 'client')).toBe('user');
+      expect(app.notificationFieldLabel('jobId', undefined)).toBe('jobId');
     });
   });
 
