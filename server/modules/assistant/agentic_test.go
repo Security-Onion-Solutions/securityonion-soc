@@ -324,7 +324,6 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 		}
 	}
 
-	// Configuration writes live in their own Manage skills, apart from the reads.
 	assert.Equal(t, []string{"query_detections"}, ac.SkillLibrary["Detections"].Tools)
 	assert.ElementsMatch(t, []string{"add_overrides", "create_detection", "toggle_detections", "update_detection_content", "update_overrides"}, ac.SkillLibrary["ManageDetections"].Tools)
 	assert.Equal(t, []string{"query_reports"}, ac.SkillLibrary["Reports"].Tools)
@@ -334,7 +333,6 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 	assert.NotContains(t, ac.SkillLibrary, "Tuning")
 	assert.NotContains(t, ac.SkillLibrary, "Schedule")
 
-	// No built-in agent holds the report or schedule skills.
 	for _, skill := range []string{"Reports", "ManageReports", "Schedules", "ManageSchedules"} {
 		assert.True(t, ac.SkillLibrary[skill].IsSystem, skill)
 		assert.True(t, ac.SkillLibrary[skill].Enabled, skill)
@@ -1137,6 +1135,11 @@ func TestReloadCarriesOverTuningSkill(t *testing.T) {
 			wantPersona:     "newer",
 			wantScoutSkills: []string{"ManageDetections"},
 		},
+		"agents are repointed without any stored skills": {
+			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Hunt","Tuning"]}`,
+			wantEnabled:     true,
+			wantScoutSkills: []string{"Hunt", "ManageDetections"},
+		},
 		"a custom skill named Tuning is left alone": {
 			skills:          `{"name":"Tuning","enabled":true,"tools":["query_detections"]}`,
 			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Tuning"]}`,
@@ -1150,6 +1153,7 @@ func TestReloadCarriesOverTuningSkill(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ac, store := configWriteCoordinator("")
 			ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: manageTools, IsSystem: true, Enabled: true}
+			ac.SkillLibrary = map[string]model.Skill{"ManageDetections": ac.builtinSkills["ManageDetections"]}
 			store.settings = []*model.Setting{
 				{Id: ConfigSettingSkills, Value: tc.skills},
 				{Id: ConfigSettingAgents, Value: tc.agents},
@@ -1167,6 +1171,14 @@ func TestReloadCarriesOverTuningSkill(t *testing.T) {
 			assert.Empty(t, store.written)
 		})
 	}
+}
+
+func TestSaveSkillReservesTuning(t *testing.T) {
+	ac, store := configWriteCoordinator(`{"name":"Tuning","enabled":false}`)
+
+	assert.ErrorIs(t, ac.SaveSkill(context.Background(), "Tuning", &model.StoredSkill{Name: "Tuning", Tools: []string{"query_detections"}}), ErrNameConflict)
+	assert.ErrorIs(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Tuning"}), ErrNameConflict)
+	assert.Empty(t, store.written)
 }
 
 func TestSaveAgentRequiresName(t *testing.T) {

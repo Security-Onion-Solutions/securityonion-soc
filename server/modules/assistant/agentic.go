@@ -167,7 +167,7 @@ func parseSkillsSetting(setting *model.Setting) (map[string]model.Skill, error) 
 
 const legacyTuningSkill = "Tuning"
 
-// 3.4's Tuning became ManageDetections; a stored system skill has no tools.
+// 3.4 saved its system Tuning skill without tools, which tells it apart from a custom one.
 func carryOverTuningSkill(skills map[string]model.Skill) {
 	legacy, ok := skills[legacyTuningSkill]
 	if !ok || len(legacy.Tools) > 0 {
@@ -789,6 +789,11 @@ func removeDelegateReferences(agents []model.StoredAgent, name string) []model.S
 func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName string, skill *model.StoredSkill) error {
 	if skill == nil || strings.TrimSpace(skill.Name) == "" {
 		return errors.New("ERROR_SKILL_NAME_REQUIRED")
+	}
+
+	// Reserved so a new skill cannot replace the stored 3.4 entry the carry-over reads.
+	if skill.Name == legacyTuningSkill {
+		return ErrNameConflict
 	}
 
 	renamed := originalName != "" && originalName != skill.Name
