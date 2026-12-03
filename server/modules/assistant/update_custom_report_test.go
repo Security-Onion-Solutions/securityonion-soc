@@ -78,6 +78,7 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 		noAdmin       bool
 		unauthorized  bool
 		expectedError bool
+		expectedCode  string
 		assertResult  func(t *testing.T, result *model.ToolResponse, store *server.MemConfigStore)
 	}{
 		{
@@ -128,6 +129,7 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 			name:          "clear the shipped example slot",
 			params:        `{"content": "", "filename": "generic_report1.md"}`,
 			expectedError: true,
+			expectedCode:  "ERROR_ASSISTANT_REPORT_EXAMPLE_NOT_CLEARABLE",
 		},
 		{
 			name:   "clear an already empty slot",
@@ -164,6 +166,7 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 				return s
 			},
 			expectedError: true,
+			expectedCode:  "ERROR_ASSISTANT_ALL_REPORT_SLOTS_IN_USE",
 		},
 		{
 			name:   "invalid template",
@@ -248,6 +251,9 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 
 			if tc.expectedError {
 				assert.Error(t, err)
+				if tc.expectedCode != "" {
+					assert.EqualError(t, err, tc.expectedCode)
+				}
 				return
 			}
 

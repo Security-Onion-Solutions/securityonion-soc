@@ -417,7 +417,7 @@ func (ac *AssistantCoordinator) runAgentTool(ctx context.Context, sess *model.As
 		}
 		result = buildToolResultMessage(cb.Id, nil, toolErr)
 	case resp == nil:
-		result = buildToolResultMessage(cb.Id, nil, errors.New("tool returned no result"))
+		result = buildToolResultMessage(cb.Id, nil, errors.New("ERROR_ASSISTANT_TOOL_NO_RESULT"))
 	default:
 		kickoff, isDelegation := delegationKickoff(resp)
 		if !isDelegation {
@@ -458,6 +458,15 @@ func (ac *AssistantCoordinator) agentToolContext(ctx context.Context) (context.C
 	return context.WithTimeoutCause(ctx, ac.agentStreamIdleTimeout, ErrAgentTurnStalled)
 }
 
+// delegationFailure keeps a failed child's own code, else tags it ErrDelegationFailed, since the
+// parent model sees only the leading code.
+func delegationFailure(err error) error {
+	if strings.HasPrefix(err.Error(), "ERROR_") {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrDelegationFailed, err)
+}
+
 // runAgentDelegation runs the sub-agent headlessly on the shared budget and folds its
 // answer into the parent's tool_result. A child that fails resolves the tool_use with
 // the error so the parent continues, unless the whole run is being cancelled.
@@ -482,13 +491,7 @@ func (ac *AssistantCoordinator) runAgentDelegation(ctx context.Context, sess *mo
 		}
 
 		log.FromContext(childCtx).WithError(err).Warn("delegated sub-agent could not complete")
-
-		// The parent model sees only the leading code, so keep the child's own code when it has one.
-		if !strings.HasPrefix(err.Error(), "ERROR_") {
-			err = fmt.Errorf("%w: %w", ErrDelegationFailed, err)
-		}
-
-		return buildToolResultMessage(toolReq.ToolUseId, nil, err), nil
+		return buildToolResultMessage(toolReq.ToolUseId, nil, delegationFailure(err)), nil
 	}
 
 	return buildDelegationResultMessage(toolReq.ToolUseId, text), nil

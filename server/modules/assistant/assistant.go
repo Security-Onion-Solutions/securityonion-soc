@@ -2690,7 +2690,7 @@ func (ac *AssistantCoordinator) startDelegation(ctx context.Context, toolReq *mo
 // of the tool_result SSE event), updating the delegate card to "error" live as well
 // as in storage. No delegation_start was emitted, so no resolved marker is needed.
 func (ac *AssistantCoordinator) resolveFailedDelegation(ctx context.Context, toolReq *model.ToolRequest, cause error) (*model.StreamedTurn, error) {
-	toolMsg := buildToolResultMessage(toolReq.ToolUseId, nil, fmt.Errorf("the delegated sub-agent could not be started: %w", cause))
+	toolMsg := buildToolResultMessage(toolReq.ToolUseId, nil, delegationFailure(cause))
 
 	parentSess := ac.loadTurnSession(ctx, toolReq.SessionId)
 	parentModel := modelForSession(parentSess, toolReq.Model)
@@ -2993,7 +2993,7 @@ func buildToolResultMessage(toolUseId string, result *model.ToolResponse, toolEr
 			Status:    "error",
 			IsError:   true,
 			// The result is stored, shown to users, and sent to the model provider, so it gets
-			// only the error code; ExecuteTool logs the full error.
+			// only the error code; the caller logs the full error.
 			Content: []model.ToolResultContent{
 				{Text: web.ConvertErrorToSafeString(toolErr)},
 			},

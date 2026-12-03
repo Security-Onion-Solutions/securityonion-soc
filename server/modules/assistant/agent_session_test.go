@@ -482,6 +482,19 @@ func TestRunAgentSession_CreatesTheRequestedSessionId(t *testing.T) {
 	assert.NotNil(t, f.store.session(req.SessionId))
 }
 
+func TestDelegationFailure(t *testing.T) {
+	assert.Equal(t, ErrAgentSessionBusy, delegationFailure(ErrAgentSessionBusy))
+
+	raw := errors.New("dial tcp 10.0.0.5:443: connection refused")
+	wrapped := delegationFailure(raw)
+	assert.ErrorIs(t, wrapped, ErrDelegationFailed)
+	assert.ErrorIs(t, wrapped, raw)
+	assert.Equal(t, ErrDelegationFailed.Error(), web.ConvertErrorToSafeString(wrapped))
+
+	denied := delegationFailure(model.NewUnauthorized("bob", "read", "events"))
+	assert.Equal(t, "ERROR_PERMISSION_DENIED", web.ConvertErrorToSafeString(denied))
+}
+
 func TestRunAgentSession_BusyChildResolvesAsErrorResult(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -650,7 +663,7 @@ func TestRunAgentSession_ToolFailureResolvesAsErrorResult(t *testing.T) {
 			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
 				return nil, nil
 			},
-			want: web.GENERIC_ERROR_MESSAGE,
+			want: "ERROR_ASSISTANT_TOOL_NO_RESULT",
 		},
 	}
 

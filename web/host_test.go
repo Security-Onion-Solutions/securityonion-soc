@@ -93,6 +93,7 @@ func TestConvertErrorToSafeString(tester *testing.T) {
 	assert.Equal(tester, "ERROR_FOO", ConvertErrorToSafeString(fmt.Errorf("%w %d", errors.New("ERROR_FOO"), 3)))
 	assert.Equal(tester, "ERROR_RULE_INVALID__CORRELATION", ConvertErrorToSafeString(errors.New("ERROR_RULE_INVALID__CORRELATION: document 2 is invalid")))
 	assert.Equal(tester, "ERROR_MALFORMED_YAML", ConvertErrorToSafeString(errors.New("ERROR_MALFORMED_YAML -> yaml: line 1")))
+	assert.Equal(tester, "ERROR_PERMISSION_DENIED", ConvertErrorToSafeString(fmt.Errorf("search failed: %w", model.NewUnauthorized("bob", "read", "events"))))
 }
 
 type DummyPreprocessor struct {

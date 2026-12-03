@@ -2213,6 +2213,7 @@ const i18n = {
       ERROR_SCHEDULE_CREATE_FAILED: 'Failed to create the schedule. Check SOC logs for details.',
       ERROR_JINJA_NOT_SUPPORTED: 'For security reasons Jinja syntax cannot be specified in configuration values.',
       ERROR_LICENSE_INVALID: 'Security Onion Pro license is required for this operation',
+      ERROR_MALFORMED_YAML: 'The value is not valid YAML. Check its indentation and syntax.',
       ERROR_QUERY_INVALID__GROUP_EMPTY: 'The search query has an empty group.',
       ERROR_QUERY_INVALID__GROUP_INCOMPLETE: 'The search query is missing an ending parenthesis.',
       ERROR_QUERY_INVALID__GROUP_NOT_STARTED: 'The search query has an extra parenthesis.',
