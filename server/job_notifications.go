@@ -122,8 +122,8 @@ func buildPcapCompletionNotification(ctx context.Context, srv *Server, job *mode
 	}
 
 	links := make(map[string]string)
-	links["🌐"] = fmt.Sprintf("/#/job/%d", job.Id)
-	links["⬇"] = fmt.Sprintf("/api/stream/%d?ext=pcap", job.Id)
+	links[model.NotificationLinkView] = fmt.Sprintf("/#/job/%d", job.Id)
+	links[model.NotificationLinkDownload] = fmt.Sprintf("/api/stream/%d?ext=pcap", job.Id)
 
 	title := fmt.Sprintf("PCAP #%d", job.Id)
 	if userEmail != "" {
@@ -170,8 +170,8 @@ func buildReportCompletionNotification(ctx context.Context, srv *Server, job *mo
 	}
 
 	links := make(map[string]string)
-	links["🌐"] = "/#/reports"
-	links["⬇"] = fmt.Sprintf("/api/stream/%d?ext=%s", job.Id, ext)
+	links[model.NotificationLinkView] = "/#/reports"
+	links[model.NotificationLinkDownload] = fmt.Sprintf("/api/stream/%d?ext=%s", job.Id, ext)
 
 	var attachments []model.Attachment
 	if srv != nil && srv.Datastore != nil {

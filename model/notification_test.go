@@ -59,3 +59,12 @@ func TestValidateDestinationName(t *testing.T) {
 	// Exceeds max length
 	assert.Error(t, ValidateDestinationName(string(make([]byte, MAX_DESTINATION_NAME_LEN+1))))
 }
+func TestIsServerNotificationLink(t *testing.T) {
+	assert.True(t, IsServerNotificationLink(NotificationLinkView))
+	assert.True(t, IsServerNotificationLink(NotificationLinkOpenInOnionAi))
+	assert.True(t, IsServerNotificationLink("🌐"))
+	assert.True(t, IsServerNotificationLink("💬"))
+	assert.False(t, IsServerNotificationLink("View alert"))
+	assert.False(t, IsServerNotificationLink("View"))
+	assert.False(t, IsServerNotificationLink(""))
+}

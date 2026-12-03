@@ -157,14 +157,14 @@
                         <!-- Fields list -->
                         <div v-if="notif.fields && Object.keys(notif.fields).length > 0" class="mb-2 pa-2 rounded" :class="theme.global.current.dark ? 'bg-grey-darken-3 text-white' : 'bg-grey-lighten-3 text-grey-darken-4'">
                           <div v-for="(val, name) in notif.fields" :key="name" v-show="name !== 'title' && name !== 'summary' && name !== 'source'" class="text-caption">
-                            <strong>{{ name }}:</strong> {{ val }}
+                            <strong>{{ notificationFieldLabel(name) }}:</strong> {{ val }}
                           </div>
                         </div>
 
                         <!-- Deep-links -->
                         <div v-if="notif.links && Object.keys(notif.links).length > 0" class="d-flex flex-wrap gap-1 mb-2">
-                          <v-btn v-for="(url, name) in notif.links" :key="name" :href="sanitizeDeepLink(url)" target="_blank" size="x-small" color="primary" class="mr-1" :title="deepLinkTitle(name)" :aria-label="deepLinkTitle(name)" data-aid="notification_deep_link" @click.stop>
-                            {{ name }}
+                          <v-btn v-for="(url, name) in notif.links" :key="name" :href="sanitizeDeepLink(url)" target="_blank" size="x-small" color="primary" class="mr-1" data-aid="notification_deep_link" @click.stop>
+                            {{ deepLinkLabel(name) }}
                           </v-btn>
                         </div>
 

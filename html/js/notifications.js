@@ -4,6 +4,35 @@
 // https://securityonion.net/license; you may not use this file except in compliance with the
 // Elastic License 2.0.
 
+// Link labels the server sets, and the emoji older notifications stored, to i18n keys.
+const NOTIFICATION_LINK_KEYS = new Map([
+  ['view', 'view'],
+  ['download', 'download'],
+  ['aiInvestigation', 'aiInvestigation'],
+  ['openInOnionAi', 'openInOnionAi'],
+  ['🌐', 'view'],
+  ['⬇', 'download'],
+  ['🔔', 'aiInvestigation'],
+  ['💬', 'openInOnionAi'],
+]);
+
+// Field names the server sets on PCAP, report, and alarm notifications, to i18n keys.
+const NOTIFICATION_FIELD_KEYS = new Map([
+  ['jobId', 'job'],
+  ['nodeId', 'metricsNode'],
+  ['user', 'username'],
+  ['size', 'size'],
+  ['timeframe', 'metricsTimeRange'],
+  ['report', 'report'],
+  ['Node', 'metricsNode'],
+  ['Metric', 'alarmMetric'],
+  ['Operator', 'alarmOperator'],
+  ['Threshold', 'threshold'],
+  ['Value', 'value'],
+  ['Duration', 'duration'],
+  ['Triggered', 'alarmTriggered'],
+]);
+
 rootMethods.push({
   loadNotifications() {
     if (!this.username || !this.isLicensed(this.FEAT_NTF) || !this.notificationsStarted) return Promise.resolve();
@@ -157,14 +186,14 @@ rootMethods.push({
     return '#';
   },
 
-  deepLinkTitle(name) {
-    switch (name) {
-      case '🔔': return this.i18n.aiInvestigation;
-      case '💬': return this.i18n.openInOnionAi;
-      case '🌐': return this.i18n.view;
-      case '⬇': return this.i18n.download;
-    }
-    return name;
+  deepLinkLabel(name) {
+    const key = NOTIFICATION_LINK_KEYS.get(name);
+    return key ? this.i18n[key] : name;
+  },
+
+  notificationFieldLabel(name) {
+    const key = NOTIFICATION_FIELD_KEYS.get(name);
+    return key ? this.i18n[key] : name;
   },
 
   toggleNotificationExpand(notif) {

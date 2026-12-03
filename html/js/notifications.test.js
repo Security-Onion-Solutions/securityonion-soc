@@ -90,13 +90,43 @@ describe('notifications.js', () => {
     });
   });
 
-  describe('deepLinkTitle', () => {
-    it('names the emoji links the server sends, and leaves other labels as-is', () => {
-      expect(app.deepLinkTitle('🔔')).toBe('AI Investigation');
-      expect(app.deepLinkTitle('💬')).toBe('Open in Onion AI');
-      expect(app.deepLinkTitle('🌐')).toBe('View');
-      expect(app.deepLinkTitle('⬇')).toBe('Download');
-      expect(app.deepLinkTitle('SOC')).toBe('SOC');
+  describe('deepLinkLabel', () => {
+    it('localizes the server link labels', () => {
+      expect(app.deepLinkLabel('aiInvestigation')).toBe('AI Investigation');
+      expect(app.deepLinkLabel('openInOnionAi')).toBe('Open in Onion AI');
+      expect(app.deepLinkLabel('view')).toBe('View');
+      expect(app.deepLinkLabel('download')).toBe('Download');
+    });
+
+    it('localizes the emoji labels older notifications stored', () => {
+      expect(app.deepLinkLabel('🔔')).toBe('AI Investigation');
+      expect(app.deepLinkLabel('💬')).toBe('Open in Onion AI');
+      expect(app.deepLinkLabel('🌐')).toBe('View');
+      expect(app.deepLinkLabel('⬇')).toBe('Download');
+    });
+
+    it('leaves other labels as-is', () => {
+      expect(app.deepLinkLabel('SOC')).toBe('SOC');
+      expect(app.deepLinkLabel('View alert')).toBe('View alert');
+      expect(app.deepLinkLabel('delete')).toBe('delete');
+      expect(app.deepLinkLabel('constructor')).toBe('constructor');
+    });
+  });
+
+  describe('notificationFieldLabel', () => {
+    it('localizes the field names the server sets', () => {
+      expect(app.notificationFieldLabel('jobId')).toBe('Job');
+      expect(app.notificationFieldLabel('nodeId')).toBe('Node');
+      expect(app.notificationFieldLabel('report')).toBe('Report');
+      expect(app.notificationFieldLabel('size')).toBe('Size');
+      expect(app.notificationFieldLabel('Metric')).toBe('Metric Datapoint');
+      expect(app.notificationFieldLabel('Triggered')).toBe('Triggered');
+    });
+
+    it('leaves other field names as-is', () => {
+      expect(app.notificationFieldLabel('src_ip')).toBe('src_ip');
+      expect(app.notificationFieldLabel('id')).toBe('id');
+      expect(app.notificationFieldLabel('toString')).toBe('toString');
     });
   });
 

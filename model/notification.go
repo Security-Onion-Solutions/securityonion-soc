@@ -60,7 +60,33 @@ const (
 	NotificationFilterUnread    = "unread"
 	NotificationFilterDismissed = "dismissed"
 	NotificationFilterAll       = "all"
+
+	// Link labels the server sets: i18n keys that SOC shows localized.
+	NotificationLinkView            = "view"
+	NotificationLinkDownload        = "download"
+	NotificationLinkAiInvestigation = "aiInvestigation"
+	NotificationLinkOpenInOnionAi   = "openInOnionAi"
 )
+
+// NotificationLinkEmoji maps each server link label to the emoji that destinations outside
+// SOC show instead, since they can't localize it. Older SOC notifications store the emoji.
+var NotificationLinkEmoji = map[string]string{
+	NotificationLinkView:            "🌐",
+	NotificationLinkDownload:        "⬇",
+	NotificationLinkAiInvestigation: "🔔",
+	NotificationLinkOpenInOnionAi:   "💬",
+}
+
+// IsServerNotificationLink reports whether label is one of the server's link labels, as a
+// key or as its emoji.
+func IsServerNotificationLink(label string) bool {
+	for key, emoji := range NotificationLinkEmoji {
+		if label == key || label == emoji {
+			return true
+		}
+	}
+	return false
+}
 
 // DefaultDestinationSOCBellConfig returns the default DestinationConfig for the built-in SOC Notification Bell.
 // The Name field is left empty so the client side can determine the localized display name.
