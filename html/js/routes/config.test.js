@@ -2756,3 +2756,28 @@ describe('prefill', () => {
     });
   });
 });
+
+test('entry delete, save, and cancel buttons', () => {
+  const fs = require('fs');
+  const path = require('path');
+  const lines = fs.readFileSync(path.join(__dirname, '../../pages/config.html'), 'utf8').split('\n');
+  const line = aid => lines.find(l => l.includes('data-aid="' + aid + '"'));
+
+  const del = line('config_item_delete_entry');
+  expect(del).toContain(`:id="'setting-entry-' + entryIdx + '-delete'"`);
+  expect(del).not.toContain(`id="'setting-element-`);
+
+  [['save', 'save(selected)', 'settingSaveHelp'], ['cancel', 'userCancel()', 'settingCancelHelp']].forEach(([name, click, help]) => {
+    const btn = line('config_item_' + name + '_entry');
+    expect(btn).toContain(`:id="'setting-entry-' + entryIdx + '-${name}'"`);
+    expect(btn).toContain('v-if="!isReadOnly(selected)"');
+    expect(btn).toContain(':disabled="!isPendingSave(selected)"');
+    expect(btn).toContain(`@click="${click}"`);
+    expect(btn).toContain(`:title="i18n.${help}"`);
+    expect(btn).toContain(`:aria-label="i18n.${help}"`);
+
+    const top = line('config_item_' + name);
+    expect(top).toContain(`id="setting-global-${name}"`);
+    expect(top).toContain(`@click="${click}"`);
+  });
+});
