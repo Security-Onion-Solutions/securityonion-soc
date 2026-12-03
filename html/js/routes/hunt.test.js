@@ -660,6 +660,7 @@ test('setupPieChart', () => {
           position: 'left',
           labels: {
             color: '#515151',
+            padding: 12,
           },
         },
         title: {

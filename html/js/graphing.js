@@ -308,6 +308,8 @@ window.socGraphing = {
   },
 
   setupPieChart(options, data, title, fontColor) {
+    const LEGEND_ROW_PADDING = 12; // puts the 12px legend rows on the 24px pitch WCAG 2.5.8 requires
+
     options.responsive = true;
     options.maintainAspectRatio = false;
     options.plugins = {
@@ -316,6 +318,7 @@ window.socGraphing = {
         position: 'left',
         labels: {
           color: fontColor,
+          padding: LEGEND_ROW_PADDING,
         },
       },
       title: {
