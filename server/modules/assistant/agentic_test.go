@@ -1135,6 +1135,13 @@ func TestReloadCarriesOverTuningSkill(t *testing.T) {
 			wantPersona:     "newer",
 			wantScoutSkills: []string{"ManageDetections"},
 		},
+		"a 3.4 custom ManageDetections does not block the carry-over": {
+			skills: `{"name":"Tuning","enabled":false}
+{"name":"ManageDetections","enabled":true,"tools":["query_detections"]}`,
+			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Tuning","ManageDetections"]}`,
+			wantEnabled:     false,
+			wantScoutSkills: []string{"ManageDetections"},
+		},
 		"agents are repointed without any stored skills": {
 			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Hunt","Tuning"]}`,
 			wantEnabled:     true,
@@ -1171,6 +1178,30 @@ func TestReloadCarriesOverTuningSkill(t *testing.T) {
 			assert.Empty(t, store.written)
 		})
 	}
+}
+
+func TestReloadIgnoresCustomSkillWithBuiltinName(t *testing.T) {
+	ac, store := configWriteCoordinator("")
+	ac.builtinSkills["ManageReports"] = model.Skill{Name: "ManageReports", Tools: []string{"update_custom_report"}, IsSystem: true, Enabled: true}
+	store.settings = []*model.Setting{
+		{Id: ConfigSettingSkills, Value: `{"name":"ManageReports","enabled":true,"tools":["query_reports"]}`},
+		{Id: ConfigSettingAgents, Value: `{"name":"Scout","enabled":false,"allowedSkills":["Hunt","ManageReports"]}`},
+	}
+	h := memory.New()
+	ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
+
+	ac.reloadAgentConfiguration(ctx)
+
+	assert.Equal(t, []string{"update_custom_report"}, ac.SkillLibrary["ManageReports"].Tools)
+	assert.Equal(t, []string{"Hunt"}, ac.agents["Scout"].AllowedSkills)
+
+	var logged []any
+	for _, e := range h.Entries {
+		if e.Level == log.ErrorLevel {
+			logged = append(logged, e.Fields.Get("skillName"))
+		}
+	}
+	assert.Equal(t, []any{"ManageReports"}, logged)
 }
 
 func TestSaveSkillReservesTuning(t *testing.T) {

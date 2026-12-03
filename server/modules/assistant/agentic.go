@@ -78,14 +78,21 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 	ac.agentMu.Lock()
 	defer ac.agentMu.Unlock()
 
+	var shadowed []string
 	if newSkills != nil {
+		shadowed = dropShadowedCustomSkills(newSkills)
 		carryOverTuningSkill(newSkills)
 		ac.applyBuiltinSkillDefaults(newSkills)
 		ac.restoreMissingBuiltinSkills(newSkills)
 		ac.SkillLibrary = newSkills
 	}
 
+	for _, name := range shadowed {
+		logger.WithField("skillName", name).Error("ignoring a custom skill saved before 3.5 under what is now a built-in skill name, and removing it from agents; recreate it under another name")
+	}
+
 	if newAgents != nil {
+		revokeSkillGrants(newAgents, shadowed)
 		renameTuningGrants(newAgents, ac.SkillLibrary)
 		ac.applyBuiltinDefaults(newAgents)
 		ac.restoreMissingBuiltins(newAgents, newMapping)
@@ -166,6 +173,32 @@ func parseSkillsSetting(setting *model.Setting) (map[string]model.Skill, error) 
 }
 
 const legacyTuningSkill = "Tuning"
+
+// Built-in in 3.5 only, so a stored entry with tools is a 3.4 custom skill; Agent Studio saves system skills without them.
+var skillsAddedIn35 = []string{"ManageDetections", "ManageReports", "Schedules", "ManageSchedules"}
+
+func dropShadowedCustomSkills(skills map[string]model.Skill) []string {
+	var dropped []string
+	for _, name := range skillsAddedIn35 {
+		if skill, ok := skills[name]; ok && len(skill.Tools) > 0 {
+			delete(skills, name)
+			dropped = append(dropped, name)
+		}
+	}
+
+	return dropped
+}
+
+func revokeSkillGrants(agents map[string]model.Agent, skills []string) {
+	if len(skills) == 0 {
+		return
+	}
+
+	for name, agent := range agents {
+		agent.AllowedSkills = slices.DeleteFunc(slices.Clone(agent.AllowedSkills), func(s string) bool { return slices.Contains(skills, s) })
+		agents[name] = agent
+	}
+}
 
 // 3.4 saved its system Tuning skill without tools, which tells it apart from a custom one.
 func carryOverTuningSkill(skills map[string]model.Skill) {

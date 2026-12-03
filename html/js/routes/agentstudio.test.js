@@ -474,6 +474,17 @@ test('a failed save leaves the row expanded and its draft intact', async () => {
   expect(comp.agents[1].description).toBe('Hunts');
 });
 
+test('a name conflict from the server shows the duplicate name message', async () => {
+  comp.initAssistant(agenticParams());
+  mockPapi('put', null, Object.assign(new Error('conflict'), { response: { status: 409 } }));
+
+  comp.expandedAgents = ['Hunter'];
+  comp.agentDrafts['Hunter'] = Object.assign({}, comp.agents[1]);
+  await comp.saveAgent(comp.agents[1]);
+
+  expect(comp.$root.showError).toHaveBeenCalledWith(comp.i18n.agentStudioDuplicateName);
+});
+
 test('toggling enabled sends just that row', async () => {
   comp.initAssistant(agenticParams());
   const put = mockPapi('put', {});
