@@ -79,12 +79,14 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 	defer ac.agentMu.Unlock()
 
 	if newSkills != nil {
+		carryOverTuningSkill(newSkills)
 		ac.applyBuiltinSkillDefaults(newSkills)
 		ac.restoreMissingBuiltinSkills(newSkills)
 		ac.SkillLibrary = newSkills
 	}
 
 	if newAgents != nil {
+		renameTuningGrants(newAgents, ac.SkillLibrary)
 		ac.applyBuiltinDefaults(newAgents)
 		ac.restoreMissingBuiltins(newAgents, newMapping)
 		ac.ensureEnabledOrchestrator(ctx, newAgents)
@@ -161,6 +163,45 @@ func parseSkillsSetting(setting *model.Setting) (map[string]model.Skill, error) 
 	}
 
 	return skills, nil
+}
+
+const legacyTuningSkill = "Tuning"
+
+// 3.4's Tuning became ManageDetections; a stored system skill has no tools.
+func carryOverTuningSkill(skills map[string]model.Skill) {
+	legacy, ok := skills[legacyTuningSkill]
+	if !ok || len(legacy.Tools) > 0 {
+		return
+	}
+
+	delete(skills, legacyTuningSkill)
+	if _, saved := skills["ManageDetections"]; !saved {
+		legacy.Name = "ManageDetections"
+		skills["ManageDetections"] = legacy
+	}
+}
+
+func renameTuningGrants(agents map[string]model.Agent, skills map[string]model.Skill) {
+	if _, custom := skills[legacyTuningSkill]; custom {
+		return
+	}
+
+	for name, agent := range agents {
+		i := slices.Index(agent.AllowedSkills, legacyTuningSkill)
+		if i < 0 {
+			continue
+		}
+
+		granted := slices.Clone(agent.AllowedSkills)
+		if slices.Contains(granted, "ManageDetections") {
+			granted = slices.Delete(granted, i, i+1)
+		} else {
+			granted[i] = "ManageDetections"
+		}
+
+		agent.AllowedSkills = granted
+		agents[name] = agent
+	}
 }
 
 // applyBuiltinSkillDefaults restores what an admin may not change on a system

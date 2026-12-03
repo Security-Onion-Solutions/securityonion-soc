@@ -1111,6 +1111,64 @@ func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
 	assert.Equal(t, []string{}, ac.agents["Scout"].CanDelegateTo)
 }
 
+func TestReloadCarriesOverTuningSkill(t *testing.T) {
+	manageTools := []string{"add_overrides", "update_overrides"}
+
+	tests := map[string]struct {
+		skills          string
+		agents          string
+		wantEnabled     bool
+		wantPersona     string
+		wantTuning      bool
+		wantScoutSkills []string
+	}{
+		"an edited Tuning carries to ManageDetections": {
+			skills:          `{"name":"Tuning","enabled":false,"persona":"be careful"}`,
+			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Hunt","Tuning"]}`,
+			wantEnabled:     false,
+			wantPersona:     "be careful",
+			wantScoutSkills: []string{"Hunt", "ManageDetections"},
+		},
+		"a saved ManageDetections wins over Tuning": {
+			skills: `{"name":"Tuning","enabled":false}
+{"name":"ManageDetections","enabled":true,"persona":"newer"}`,
+			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["ManageDetections","Tuning"]}`,
+			wantEnabled:     true,
+			wantPersona:     "newer",
+			wantScoutSkills: []string{"ManageDetections"},
+		},
+		"a custom skill named Tuning is left alone": {
+			skills:          `{"name":"Tuning","enabled":true,"tools":["query_detections"]}`,
+			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Tuning"]}`,
+			wantEnabled:     true,
+			wantTuning:      true,
+			wantScoutSkills: []string{"Tuning"},
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ac, store := configWriteCoordinator("")
+			ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: manageTools, IsSystem: true, Enabled: true}
+			store.settings = []*model.Setting{
+				{Id: ConfigSettingSkills, Value: tc.skills},
+				{Id: ConfigSettingAgents, Value: tc.agents},
+			}
+
+			ac.reloadAgentConfiguration(context.Background())
+
+			manage := ac.SkillLibrary["ManageDetections"]
+			assert.Equal(t, "ManageDetections", manage.Name)
+			assert.Equal(t, manageTools, manage.Tools)
+			assert.Equal(t, tc.wantEnabled, manage.Enabled)
+			assert.Equal(t, tc.wantPersona, manage.PersonaAddendum)
+			assert.Equal(t, tc.wantTuning, ac.SkillLibrary["Tuning"].Name == "Tuning")
+			assert.Equal(t, tc.wantScoutSkills, ac.agents["Scout"].AllowedSkills)
+			assert.Empty(t, store.written)
+		})
+	}
+}
+
 func TestSaveAgentRequiresName(t *testing.T) {
 	ac, store := configWriteCoordinator("")
 
