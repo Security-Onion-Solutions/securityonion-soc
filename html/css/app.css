@@ -154,11 +154,17 @@ td.expansion:last-child {
 }
 
 .table-header-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  vertical-align: middle;
+  min-width: var(--so-target-size-min);
+  min-height: var(--so-target-size-min);
   margin-right: 4px;
 }
 
 .table-header-actions button {
-  min-width: 20px;
+  min-width: var(--so-target-size-min);
   padding-left: 0px;
   padding-right: 0px;
 }

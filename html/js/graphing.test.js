@@ -322,6 +322,7 @@ describe('graphing.js', () => {
       expect(options.maintainAspectRatio).toBe(false);
       expect(options.plugins.legend.position).toBe('left');
       expect(options.plugins.legend.labels.color).toBe('#fff');
+      expect(options.plugins.legend.labels.padding).toBe(12);
       expect(options.plugins.title.text).toBe('Pie Chart');
 
       expect(data.labels).toEqual([]);
