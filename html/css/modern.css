@@ -137,7 +137,8 @@ html, body, * {
 }
 
 .toolbar-col {
-  flex: 1 1 auto;
+  /* not auto: Vuetify's auto-grow textarea sizes to its full query, which would push the time controls to a new row */
+  flex: 1 1 300px;
   min-width: 0;
 }
 
