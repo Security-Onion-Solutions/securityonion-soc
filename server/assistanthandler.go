@@ -2329,6 +2329,14 @@ func urlParamId(r *http.Request) string {
 	return decodePathValue(chi.URLParam(r, "id"))
 }
 
+// automationParamCodes are the codes of an invalid automation request.
+var automationParamCodes = []string{
+	"ERROR_AUTOMATION_FILTER_INVALID",
+	"ERROR_AUTOMATION_GROUPBY_INVALID",
+	"ERROR_AUTOMATION_FLOOR_INVALID",
+	"ERROR_AUTOMATION_PARAMS_INVALID",
+}
+
 // respondAutomation maps the manager's errors onto status codes, or answers with payload.
 func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Request, payload any, err error) {
 	if err == nil {
@@ -2337,15 +2345,21 @@ func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
+	for _, code := range automationParamCodes {
+		if strings.Contains(err.Error(), code) {
+			log.FromContext(r.Context()).WithError(err).Warn("invalid automation request")
+			web.Respond(w, r, http.StatusBadRequest, errors.New(code))
+
+			return
+		}
+	}
+
 	switch {
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_NOT_FOUND"),
 		strings.Contains(err.Error(), "ERROR_AUTOMATION_RUN_NOT_FOUND"):
 		web.Respond(w, r, http.StatusNotFound, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_KIND_NOT_FOUND"):
 		web.Respond(w, r, http.StatusBadRequest, err)
-	case strings.Contains(err.Error(), "ERROR_AUTOMATION_PARAMS_INVALID"):
-		log.FromContext(r.Context()).WithError(err).Warn("invalid automation request")
-		web.Respond(w, r, http.StatusBadRequest, errors.New("ERROR_AUTOMATION_PARAMS_INVALID"))
 	case strings.Contains(err.Error(), "ERROR_LICENSE_INVALID"):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_SYSTEM_AUTOMATION_UNDELETABLE"):

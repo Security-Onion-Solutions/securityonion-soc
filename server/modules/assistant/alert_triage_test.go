@@ -621,30 +621,33 @@ func TestAlertTriageValidateParams(t *testing.T) {
 	kind := &AlertTriageKind{}
 
 	tests := []struct {
-		name    string
-		params  string
-		wantErr string
+		name     string
+		params   string
+		wantCode error
+		wantErr  string
 	}{
-		{"empty", ``, "groupBy"},
-		{"null", `null`, "groupBy"},
-		{"no groupBy", `{"filter":"tags:alert"}`, "groupBy"},
-		{"empty groupBy", `{"groupBy":[]}`, "groupBy"},
-		{"blank field", `{"groupBy":[" "]}`, "not a field name"},
-		{"pipe in field", `{"groupBy":["a|b"]}`, "not a field name"},
-		{"option as field", `{"groupBy":["-pie"]}`, "not a field name"},
-		{"bare wildcard", `{"groupBy":["*"]}`, "not a field name"},
-		{"unknown key", `{"groupBy":["rule.name"],"flor":"2026-09-25T00:00:00Z"}`, "flor"},
-		{"bad floor", `{"groupBy":["rule.name"],"floor":"yesterday"}`, "floor"},
-		{"negative cap", `{"groupBy":["rule.name"],"maxGroupsPerScan":-1}`, "maxGroupsPerScan"},
-		{"negative failures", `{"groupBy":["rule.name"],"maxFailures":-1}`, "maxFailures"},
-		{"filter with groupby", `{"groupBy":["rule.name"],"filter":"tags:alert | groupby rule.name"}`, "search-only"},
-		{"unparseable filter", `{"groupBy":["rule.name"],"filter":"rule.name:\"Foo"}`, "filter"},
+		{"empty", ``, ErrAlertTriageGroupByInvalid, "groupBy"},
+		{"null", `null`, ErrAlertTriageGroupByInvalid, "groupBy"},
+		{"no groupBy", `{"filter":"tags:alert"}`, ErrAlertTriageGroupByInvalid, "groupBy"},
+		{"empty groupBy", `{"groupBy":[]}`, ErrAlertTriageGroupByInvalid, "groupBy"},
+		{"blank field", `{"groupBy":[" "]}`, ErrAlertTriageGroupByInvalid, "not a field name"},
+		{"pipe in field", `{"groupBy":["a|b"]}`, ErrAlertTriageGroupByInvalid, "not a field name"},
+		{"option as field", `{"groupBy":["-pie"]}`, ErrAlertTriageGroupByInvalid, "not a field name"},
+		{"bare wildcard", `{"groupBy":["*"]}`, ErrAlertTriageGroupByInvalid, "not a field name"},
+		{"unknown key", `{"groupBy":["rule.name"],"flor":"2026-09-25T00:00:00Z"}`, ErrInvalidAutomationParams, "flor"},
+		{"bad floor", `{"groupBy":["rule.name"],"floor":"yesterday"}`, ErrAlertTriageFloorInvalid, "floor"},
+		{"negative cap", `{"groupBy":["rule.name"],"maxGroupsPerScan":-1}`, ErrInvalidAutomationParams, "maxGroupsPerScan"},
+		{"negative failures", `{"groupBy":["rule.name"],"maxFailures":-1}`, ErrInvalidAutomationParams, "maxFailures"},
+		{"filter with groupby", `{"groupBy":["rule.name"],"filter":"tags:alert | groupby rule.name"}`, ErrAlertTriageFilterInvalid, "search-only"},
+		{"unparseable filter", `{"groupBy":["rule.name"],"filter":"rule.name:\"Foo"}`, ErrAlertTriageFilterInvalid, "filter"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			err := kind.ValidateParams(json.RawMessage(tt.params))
 			require.Error(t, err)
 			assert.ErrorIs(t, err, ErrInvalidAutomationParams)
+			assert.ErrorIs(t, err, tt.wantCode)
+			assert.True(t, strings.HasPrefix(err.Error(), tt.wantCode.Error()+":"), err.Error())
 			assert.Contains(t, err.Error(), tt.wantErr)
 		})
 	}

@@ -3785,10 +3785,14 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 		name       string
 		err        error
 		wantStatus int
+		wantBody   string
 	}{
 		{name: "saved", err: nil, wantStatus: http.StatusOK},
 		{name: "unknown kind", err: errAutomationKindNotFoundStub, wantStatus: http.StatusBadRequest},
-		{name: "bad params", err: errAutomationParamsStub, wantStatus: http.StatusBadRequest},
+		{name: "bad params", err: errAutomationParamsStub, wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_PARAMS_INVALID"},
+		{name: "bad filter", err: errors.New("ERROR_AUTOMATION_FILTER_INVALID: filter: unexpected quote"), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_FILTER_INVALID"},
+		{name: "bad group by", err: errors.New("ERROR_AUTOMATION_GROUPBY_INVALID: groupBy field \"a|b\" is not a field name"), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_GROUPBY_INVALID"},
+		{name: "bad floor", err: errors.New("ERROR_AUTOMATION_FLOOR_INVALID: floor must be a date and time"), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_FLOOR_INVALID"},
 		{name: "missing", err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
 		{name: "broken", err: errors.New("no requestor in context"), wantStatus: http.StatusInternalServerError},
 	}
@@ -3803,8 +3807,8 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 				model.Automation{DisplayName: "Nightly"}))
 
 			assert.Equal(t, c.wantStatus, w.Code)
-			if c.err == errAutomationParamsStub {
-				assert.Equal(t, "ERROR_AUTOMATION_PARAMS_INVALID", w.Body.String())
+			if c.wantBody != "" {
+				assert.Equal(t, c.wantBody, w.Body.String())
 			}
 		})
 	}
