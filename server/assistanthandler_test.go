@@ -1265,7 +1265,7 @@ func TestUpdateSession(t *testing.T) {
 		{name: "automation", action: "add", present: true, err: ErrSessionAutomationTags, status: http.StatusConflict, body: "ERROR_SESSION_AUTOMATION_TAGS"},
 		{name: "exists", action: "add", present: true, err: ErrSessionTagExists, status: http.StatusConflict, body: "ERROR_SESSION_TAG_EXISTS"},
 		{name: "missing", action: "remove", present: false, err: ErrSessionTagMissing, status: http.StatusConflict, body: "ERROR_SESSION_TAG_MISSING"},
-		{name: "attached to cases", action: "remove", present: false, err: fmt.Errorf("%w %d", ErrSessionAttachedToCases, 2), status: http.StatusConflict, body: "ERROR_SESSION_ATTACHED_TO_CASES 2"},
+		{name: "attached to cases", action: "remove", present: false, err: fmt.Errorf("%w %d", ErrSessionAttachedToCases, 2), status: http.StatusConflict, body: "ERROR_SESSION_ATTACHED_TO_CASES"},
 		{name: "unauthorized", action: "add", present: true, err: model.NewUnauthorized("test-user", "write_authored", "assistant"), status: http.StatusForbidden, body: "ERROR_PERMISSION_DENIED"},
 		{name: "write failure", action: "add", present: true, err: errors.New("es down"), status: http.StatusInternalServerError, body: web.GENERIC_ERROR_MESSAGE},
 	}

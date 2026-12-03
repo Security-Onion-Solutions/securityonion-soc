@@ -7540,12 +7540,12 @@ test('updateSessionTag', async () => {
   expect(put).toHaveBeenCalledWith(`/assistant/sessions/${sessionId}`, { action: action, tag: tag });
   expect(showError).not.toHaveBeenCalled();
 
-  put = mockPapi('put', {}, { response: { data: 'ERROR_SESSION_ATTACHED_TO_CASES 2' } });
+  put = mockPapi('put', {}, { response: { data: 'ERROR_SESSION_ATTACHED_TO_CASES' } });
 
   await comp.updateSessionTag(sessionId, action, tag);
 
   expect(put).toHaveBeenCalledWith(`/assistant/sessions/${sessionId}`, { action: action, tag: tag });
-  expect(showError).toHaveBeenCalledWith('Unable to unshare session. The session is attached to 2 case(s).');
+  expect(showError).toHaveBeenCalledWith('ERROR_SESSION_ATTACHED_TO_CASES');
 });
 
 test('attachToCase', async () => {

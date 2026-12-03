@@ -64,6 +64,8 @@ var (
 	ErrUnauthorizedMemory = errors.New("ERROR_MEMORY_UNAUTHORIZED")
 	// Another driver already holds the session a headless run was asked to create.
 	ErrAgentSessionBusy = errors.New("ERROR_AGENT_SESSION_BUSY")
+	// A delegated sub-agent failed without a code of its own.
+	ErrDelegationFailed = errors.New("ERROR_ASSISTANT_DELEGATION_FAILED")
 	// The model stopped sending for longer than agentStreamIdleTimeout.
 	ErrAgentTurnStalled = errors.New("ERROR_AGENT_TURN_STALLED")
 	// The model turn ran longer than automationTurnTimeout, streaming or not.
@@ -2990,8 +2992,10 @@ func buildToolResultMessage(toolUseId string, result *model.ToolResponse, toolEr
 			ToolUseId: toolUseId,
 			Status:    "error",
 			IsError:   true,
+			// The result is stored, shown to users, and sent to the model provider, so it gets
+			// only the error code; ExecuteTool logs the full error.
 			Content: []model.ToolResultContent{
-				{Text: toolErr.Error()},
+				{Text: web.ConvertErrorToSafeString(toolErr)},
 			},
 		}
 	} else {

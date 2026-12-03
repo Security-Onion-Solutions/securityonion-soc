@@ -147,7 +147,7 @@ func (t *UpdateCustomReportTool) Execute(ctx context.Context, srv *server.Server
 
 		// Slot 1 ships the example report; clearing it would blank that example on the grid.
 		if target.Slot == 1 {
-			return nil, fmt.Errorf("%s is the shipped example report and cannot be cleared; overwrite it with new content instead", target.Filename)
+			return nil, errors.New("ERROR_ASSISTANT_REPORT_EXAMPLE_NOT_CLEARABLE")
 		}
 
 		if strings.TrimSpace(target.Setting.Value) == "" {
@@ -229,11 +229,7 @@ func findCustomSlotByName(custom []reportSlot, name string) (reportSlot, error) 
 			return s, nil
 		}
 	}
-	valid := make([]string, 0, len(custom))
-	for _, s := range custom {
-		valid = append(valid, s.Filename)
-	}
-	return reportSlot{}, fmt.Errorf("%q is not a custom report; valid options are: %s", name, strings.Join(valid, ", "))
+	return reportSlot{}, errors.New("ERROR_ASSISTANT_REPORT_NOT_FOUND")
 }
 
 func selectReportSlot(custom []reportSlot, filename string) (reportSlot, bool, error) {

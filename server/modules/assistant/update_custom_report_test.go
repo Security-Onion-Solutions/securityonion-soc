@@ -290,9 +290,7 @@ func TestFindCustomSlotByName(t *testing.T) {
 	assert.Equal(t, 2, found.Slot)
 
 	_, err = findCustomSlotByName(custom, "nope.md")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "generic_report1.md")
-	assert.Contains(t, err.Error(), "generic_report2.md")
+	assert.EqualError(t, err, "ERROR_ASSISTANT_REPORT_NOT_FOUND")
 }
 
 func TestSelectReportSlot(t *testing.T) {

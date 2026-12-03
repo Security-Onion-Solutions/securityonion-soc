@@ -40,7 +40,7 @@ const (
 )
 
 // Wrap ErrInvalidAutomationParams with %w to name the offending field in the server log:
-// respondAutomation matches on the message substring and returns only the bare code.
+// respondAutomation matches on the message substring, and the client gets only the code.
 var (
 	ErrAutomationNotFound      = errors.New("ERROR_AUTOMATION_NOT_FOUND")
 	ErrAutomationKindNotFound  = errors.New("ERROR_AUTOMATION_KIND_NOT_FOUND")

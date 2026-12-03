@@ -2239,7 +2239,7 @@ const i18n = {
       ERROR_SALT_ALREADY_RUNNING: 'Another synchronization operation is already running. Wait for it to complete and try again.',
       ERROR_SESSION_ACCESS_DENIED: 'You don\'t have access to this session.',
       ERROR_SESSION_NOT_ON_ALERT: 'This session is not an investigation of that alert, so its copy cannot be added to it.',
-      ERROR_SESSION_ATTACHED_TO_CASES: 'Unable to unshare session. The session is attached to {count} case(s).',
+      ERROR_SESSION_ATTACHED_TO_CASES: 'Unable to unshare session. The session is attached to one or more cases.',
       ERROR_SESSION_AUTOMATION_TAGS: 'Tags on an automation session cannot be changed.',
       ERROR_SESSION_NOT_FOUND: 'The session could not be found.',
       ERROR_SESSION_TAG_ACTION_INVALID: 'The tag action must be either add or remove.',

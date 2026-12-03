@@ -481,7 +481,14 @@ func (ac *AssistantCoordinator) runAgentDelegation(ctx context.Context, sess *mo
 			return nil, context.Cause(ctx)
 		}
 
-		return buildToolResultMessage(toolReq.ToolUseId, nil, fmt.Errorf("the delegated sub-agent could not complete: %w", err)), nil
+		log.FromContext(childCtx).WithError(err).Warn("delegated sub-agent could not complete")
+
+		// The parent model sees only the leading code, so keep the child's own code when it has one.
+		if !strings.HasPrefix(err.Error(), "ERROR_") {
+			err = fmt.Errorf("%w: %w", ErrDelegationFailed, err)
+		}
+
+		return buildToolResultMessage(toolReq.ToolUseId, nil, err), nil
 	}
 
 	return buildDelegationResultMessage(toolReq.ToolUseId, text), nil
