@@ -1233,21 +1233,85 @@ test('muteSnackbarLiveRegion', () => {
 });
 
 test('exposeAnnouncementsToModals', () => {
-  document.body.innerHTML = '<div id="d1" aria-modal="true"></div><div id="d2" aria-modal="true" aria-owns="x alert-announcement"></div><div id="d3" aria-modal="false"></div>';
+  const owns = (id) => document.getElementById(id).getAttribute('aria-owns');
+
+  // A lower dialog that owned the regions, the loading overlay's modal on top, and one still fading out.
+  document.body.innerHTML =
+    '<div id="d1" class="v-overlay v-overlay--active" aria-modal="true" aria-owns="x alert-announcement status-announcement"></div>' +
+    '<div class="v-overlay v-overlay--active"><div id="d2" aria-modal="true"></div></div>' +
+    '<div id="d3" class="v-overlay" aria-modal="true" aria-owns="alert-announcement"></div>' +
+    '<div id="d4" class="v-overlay v-overlay--active" aria-modal="false"></div>';
 
   app.exposeAnnouncementsToModals();
   app.exposeAnnouncementsToModals();
 
-  expect(document.getElementById('d1').getAttribute('aria-owns')).toBe('alert-announcement status-announcement');
-  expect(document.getElementById('d2').getAttribute('aria-owns')).toBe('x alert-announcement status-announcement');
+  expect(owns('d1')).toBe('x'); // other owned ids are kept
+  expect(owns('d2')).toBe('alert-announcement status-announcement');
   expect(document.getElementById('d3').hasAttribute('aria-owns')).toBe(false);
+  expect(document.getElementById('d4').hasAttribute('aria-owns')).toBe(false);
+
+  // Once the top modal closes, ownership moves back down.
+  document.getElementById('d2').parentElement.classList.remove('v-overlay--active');
+  app.exposeAnnouncementsToModals();
+  expect(owns('d1')).toBe('x alert-announcement status-announcement');
+  expect(document.getElementById('d2').hasAttribute('aria-owns')).toBe(false);
+
+  // No open modal: nothing owns them.
+  document.body.innerHTML = '<div id="d5" class="v-overlay" aria-modal="true" aria-owns="status-announcement"></div>';
+  app.exposeAnnouncementsToModals();
+  expect(document.getElementById('d5').hasAttribute('aria-owns')).toBe(false);
 
   document.body.innerHTML = '';
 });
 
+test('clearClosedAnnouncements', () => {
+  jest.useFakeTimers();
+
+  app.error = true;
+  app.warning = false;
+  app.info = false;
+  app.tip = true;
+  app.alertAnnouncement = 'err';
+  app.statusAnnouncement = 'tip';
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('err');
+  expect(app.statusAnnouncement).toBe('tip');
+
+  app.error = false;
+  app.warning = true;
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('err');
+
+  app.warning = false;
+  app.tip = false;
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('');
+  expect(app.statusAnnouncement).toBe('');
+
+  // A banner hidden before its announcement lands is never announced.
+  app.error = true;
+  app.announce('gone', true);
+  app.startLoading();
+  app.clearClosedAnnouncements(); // what the error watcher does
+  jest.runAllTimers();
+  expect(app.error).toBe(false);
+  expect(app.alertAnnouncement).toBe('');
+
+  // Still announced when nothing hides the banner.
+  app.error = true;
+  app.announce('kept', true);
+  app.clearClosedAnnouncements();
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('kept');
+
+  app.error = false;
+  app.loading = false;
+  jest.useRealTimers();
+});
+
 test('announce exposes regions to open modals', () => {
   jest.useFakeTimers();
-  document.body.innerHTML = '<div id="dlg" aria-modal="true"></div>';
+  document.body.innerHTML = '<div id="dlg" class="v-overlay v-overlay--active" aria-modal="true"></div>';
 
   app.announce('in a dialog', true);
   expect(document.getElementById('dlg').hasAttribute('aria-owns')).toBe(false);

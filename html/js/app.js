@@ -393,6 +393,10 @@ $(document).ready(function () {
           'closeDisclaimerOnNav'
         ],
         'selectedGridId': 'onGridSelected',
+        'error': 'clearClosedAnnouncements',
+        'warning': 'clearClosedAnnouncements',
+        'info': 'clearClosedAnnouncements',
+        'tip': 'clearClosedAnnouncements',
       },
       methods: {
         ...Object.assign({}, ...rootMethods),
@@ -1463,19 +1467,33 @@ $(document).ready(function () {
           const region = assertive ? 'alertAnnouncement' : 'statusAnnouncement';
           const text = new DOMParser().parseFromString(String(msg || ''), 'text/html').body.textContent;
           // Clear, then refill after a real delay so a repeated message is still a change and gets read again.
-          clearTimeout(this.announceTimers[region]);
-          this[region] = '';
+          this.clearAnnouncement(region);
           this.announceTimers[region] = setTimeout(() => {
             this.exposeAnnouncementsToModals();
             this[region] = text;
           }, ANNOUNCE_DELAY_MS);
         },
+        clearAnnouncement(region) {
+          clearTimeout(this.announceTimers[region]);
+          this[region] = '';
+        },
+        clearClosedAnnouncements() {
+          // Once a region's banners are gone, drop its text so browse mode doesn't find a stale message.
+          if (!this.error && !this.warning) this.clearAnnouncement('alertAnnouncement');
+          if (!this.info && !this.tip) this.clearAnnouncement('statusAnnouncement');
+        },
         exposeAnnouncementsToModals() {
-          // Some browsers hide live regions outside an open aria-modal element, so let each open modal own them.
-          document.querySelectorAll('[aria-modal="true"]').forEach(modal => {
-            const owns = (modal.getAttribute('aria-owns') || '').split(' ').filter(Boolean);
-            ANNOUNCEMENT_REGION_IDS.forEach(id => { if (!owns.includes(id)) owns.push(id); });
-            modal.setAttribute('aria-owns', owns.join(' '));
+          // Some browsers hide live regions outside an open aria-modal element, so the topmost open one owns them; an id may have only one owner.
+          const modals = [...document.querySelectorAll('[aria-modal="true"]')];
+          const owner = modals.filter(modal => modal.closest('.v-overlay')?.classList.contains('v-overlay--active')).at(-1);
+          modals.forEach(modal => {
+            const owns = (modal.getAttribute('aria-owns') || '').split(' ').filter(id => id && !ANNOUNCEMENT_REGION_IDS.includes(id));
+            if (modal === owner) owns.push(...ANNOUNCEMENT_REGION_IDS);
+            if (owns.length) {
+              modal.setAttribute('aria-owns', owns.join(' '));
+            } else {
+              modal.removeAttribute('aria-owns');
+            }
           });
         },
         muteSnackbarLiveRegion(vnode) {
