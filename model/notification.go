@@ -9,9 +9,7 @@ package model
 import (
 	"errors"
 	"regexp"
-	"strings"
 	"time"
-	"unicode"
 )
 
 const (
@@ -69,22 +67,6 @@ const (
 	NotificationLinkAiInvestigation = "aiInvestigation"
 	NotificationLinkOpenInOnionAi   = "openInOnionAi"
 	NotificationLinkGrid            = "grid"
-
-	// Field names the server sets; SOC shows them localized. Alarm fields keep their 3.4.0
-	// names because webhook consumers parse them.
-	NotificationFieldJobId     = "jobId"
-	NotificationFieldNodeId    = "nodeId"
-	NotificationFieldUser      = "user"
-	NotificationFieldSize      = "size"
-	NotificationFieldTimeframe = "timeframe"
-	NotificationFieldReport    = "report"
-	NotificationFieldNode      = "Node"
-	NotificationFieldMetric    = "Metric"
-	NotificationFieldOperator  = "Operator"
-	NotificationFieldThreshold = "Threshold"
-	NotificationFieldValue     = "Value"
-	NotificationFieldDuration  = "Duration"
-	NotificationFieldTriggered = "Triggered"
 )
 
 // NotificationLinkOutbound maps each server link label to the label that destinations outside
@@ -95,34 +77,6 @@ var NotificationLinkOutbound = map[string]string{
 	NotificationLinkAiInvestigation: "🔔",
 	NotificationLinkOpenInOnionAi:   "💬",
 	NotificationLinkGrid:            "SOC",
-}
-
-// IsServerNotificationLink reports whether label reads as one of the server's link labels, as a
-// key or as its outbound label, ignoring case, spaces, invisible format characters, and emoji
-// variation selectors. That also matches the English button text, such as "AI Investigation".
-func IsServerNotificationLink(label string) bool {
-	label = foldLinkLabel(label)
-	for key, outbound := range NotificationLinkOutbound {
-		if label == foldLinkLabel(key) || label == foldLinkLabel(outbound) {
-			return true
-		}
-	}
-	return false
-}
-
-// Variation selectors that pick an emoji's text or emoji form without changing how it reads.
-const (
-	emojiTextSelector         = 0xFE0E
-	emojiPresentationSelector = 0xFE0F
-)
-
-func foldLinkLabel(label string) string {
-	return strings.Map(func(r rune) rune {
-		if unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) || r == emojiTextSelector || r == emojiPresentationSelector {
-			return -1
-		}
-		return unicode.ToLower(r)
-	}, label)
 }
 
 // DefaultDestinationSOCBellConfig returns the default DestinationConfig for the built-in SOC Notification Bell.

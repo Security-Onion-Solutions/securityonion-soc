@@ -99,7 +99,7 @@ func TestSendNotificationTool_Execute(t *testing.T) {
 				"confirmed": "true",
 				"ctx":       `{"a":1}`,
 			},
-			expectedLinks:    map[string]string{"View alert": "/#/alerts?q=_id:abc"},
+			expectedLinks:    map[string]string{"🔗 View alert": "/#/alerts?q=_id:abc"},
 			expectedSeverity: model.NotificationSeverityInfo,
 		},
 		{
@@ -336,61 +336,38 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 		},
 		{
-			name:         "model cannot replace the chat link, and its lookalike is prefixed",
+			name:         "model cannot replace the chat link",
 			sessionId:    "root",
-			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"💬": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
+			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"openInOnionAi": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:     tree(),
 			expectToggle: []string{"root", "child", "grand"},
 			expectedLinks: map[string]string{
 				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
-				"🔗 💬":                               "https://evil.example",
-				"View alert":                        "/#/alerts?q=_id:abc",
+				"🔗 openInOnionAi":                   "https://evil.example",
+				"🔗 View alert":                      "/#/alerts?q=_id:abc",
 			},
 			sharedNote: true,
 		},
 		{
 			name:      "model links labeled like server buttons are prefixed",
 			sessionId: "root",
-			params:    `{"title": "T", "summary": "S", "links": {"view": "/#/case/1", "💬": "/#/case/2", "openInOnionAi": "/#/case/3", "SOC": "/#/case/4", "View alert": "/#/alerts?q=_id:abc"}}`,
+			params:    `{"title": "T", "summary": "S", "links": {"view": "/#/case/1", "💬": "/#/case/2", "Ｖｉｅｗ": "/#/case/3", "Vіew": "/#/case/4"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
-				"🔗 view":          "/#/case/1",
-				"🔗 💬":             "/#/case/2",
-				"🔗 openInOnionAi": "/#/case/3",
-				"🔗 SOC":           "/#/case/4",
-				"View alert":      "/#/alerts?q=_id:abc",
+				"🔗 view": "/#/case/1",
+				"🔗 💬":    "/#/case/2",
+				"🔗 Ｖｉｅｗ": "/#/case/3",
+				"🔗 Vіew": "/#/case/4",
 			},
 		},
 		{
-			name:      "lookalikes of the localized buttons are prefixed",
+			name:      "a label that already has the prefix gets another, so no link is lost",
 			sessionId: "root",
-			params:    `{"title": "T", "summary": "S", "links": {"View": "/#/case/1", "Open in Onion AI": "/#/case/2"}}`,
+			params:    `{"title": "T", "summary": "S", "links": {"Case": "/#/case/1", "🔗 Case": "/#/case/2"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
-				"🔗 View":             "/#/case/1",
-				"🔗 Open in Onion AI": "/#/case/2",
-			},
-		},
-		{
-			name:      "prefixing keeps a model link that already uses the prefixed label",
-			sessionId: "root",
-			params:    `{"title": "T", "summary": "S", "links": {"view": "/#/case/1", "View": "/#/case/2", "🔗 view": "/#/case/3", "🔗 view (2)": "/#/case/4"}}`,
-			sessions:  tree(),
-			expectedLinks: map[string]string{
-				"🔗 View":     "/#/case/2",
-				"🔗 view":     "/#/case/3",
-				"🔗 view (2)": "/#/case/4",
-				"🔗 view (3)": "/#/case/1",
-			},
-		},
-		{
-			name:      "relayed notification links keep their URLs under a prefixed label",
-			sessionId: "root",
-			params:    `{"title": "T", "summary": "S", "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`,
-			sessions:  tree(),
-			expectedLinks: map[string]string{
-				"🔗 download": "/api/stream/1005?ext=pcap",
-				"View alert": "/#/alerts",
+				"🔗 Case":   "/#/case/1",
+				"🔗 🔗 Case": "/#/case/2",
 			},
 		},
 		{
@@ -415,7 +392,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:    `{"title": "T", "summary": "S", "links": {"View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
-				"View alert": "/#/alerts?q=_id:abc",
+				"🔗 View alert": "/#/alerts?q=_id:abc",
 			},
 		},
 		{
@@ -451,7 +428,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			sessions:  triageTree,
 			expectedLinks: map[string]string{
 				model.NotificationLinkAiInvestigation: alertLink[model.NotificationLinkAiInvestigation],
-				"Rule":                                "/#/detections?q=rule",
+				"🔗 Rule":                              "/#/detections?q=rule",
 			},
 		},
 		{
@@ -730,14 +707,14 @@ func TestSendNotificationTool_Execute_TargetedResults(t *testing.T) {
 	}
 }
 
-func TestSendNotificationTool_Execute_TargetedSendPrefixesServerLabels(t *testing.T) {
+func TestSendNotificationTool_Execute_TargetedSendPrefixesModelLinks(t *testing.T) {
 	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user-id")
 	params := `{"title": "T", "summary": "S", "destinations": ["ir-slack"], "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`
 	result, err, fakeNotifier := runTargetedSend(t, ctx, params, map[string]server.FakeSendResult{"ir-slack": {Count: 1}}, nil)
 
 	require.NoError(t, err)
 	require.Len(t, fakeNotifier.InputPayloads, 1)
-	assert.Equal(t, map[string]string{"🔗 download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}, fakeNotifier.InputPayloads[0].Links)
+	assert.Equal(t, map[string]string{"🔗 download": "/api/stream/1005?ext=pcap", "🔗 View alert": "/#/alerts"}, fakeNotifier.InputPayloads[0].Links)
 	assert.Contains(t, result.Result, "Sent to 1 of 1: IR Slack (ir-slack).")
 }
 

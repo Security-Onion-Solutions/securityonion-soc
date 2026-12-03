@@ -18,24 +18,6 @@ const NOTIFICATION_LINK_KEYS = new Map([
   ['SOC', 'view'],
 ]);
 
-// Field names the server sets on these sources' notifications (model.NotificationField*), to i18n keys.
-const NOTIFICATION_FIELD_SOURCES = ['pcap', 'report', 'metric'];
-const NOTIFICATION_FIELD_KEYS = new Map([
-  ['jobId', 'job'],
-  ['nodeId', 'metricsNode'],
-  ['user', 'username'],
-  ['size', 'size'],
-  ['timeframe', 'metricsTimeRange'],
-  ['report', 'report'],
-  ['Node', 'metricsNode'],
-  ['Metric', 'alarmMetric'],
-  ['Operator', 'alarmOperator'],
-  ['Threshold', 'threshold'],
-  ['Value', 'value'],
-  ['Duration', 'duration'],
-  ['Triggered', 'alarmTriggered'],
-]);
-
 rootMethods.push({
   loadNotifications() {
     if (!this.username || !this.isLicensed(this.FEAT_NTF) || !this.notificationsStarted) return Promise.resolve();
@@ -191,11 +173,6 @@ rootMethods.push({
 
   deepLinkLabel(name) {
     const key = NOTIFICATION_LINK_KEYS.get(name);
-    return key ? this.i18n[key] : name;
-  },
-
-  notificationFieldLabel(name, source) {
-    const key = NOTIFICATION_FIELD_SOURCES.includes(source) && NOTIFICATION_FIELD_KEYS.get(name);
     return key ? this.i18n[key] : name;
   },
 

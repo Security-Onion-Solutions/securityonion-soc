@@ -157,7 +157,7 @@
                         <!-- Fields list -->
                         <div v-if="notif.fields && Object.keys(notif.fields).length > 0" class="mb-2 pa-2 rounded" :class="theme.global.current.dark ? 'bg-grey-darken-3 text-white' : 'bg-grey-lighten-3 text-grey-darken-4'">
                           <div v-for="(val, name) in notif.fields" :key="name" v-show="name !== 'title' && name !== 'summary' && name !== 'source'" class="text-caption">
-                            <strong>{{ notificationFieldLabel(name, notif.source) }}:</strong> {{ val }}
+                            <strong>{{ name }}:</strong> {{ val }}
                           </div>
                         </div>
 

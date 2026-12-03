@@ -114,36 +114,6 @@ describe('notifications.js', () => {
     });
   });
 
-  describe('notificationFieldLabel', () => {
-    it('localizes the field names the server sets', () => {
-      expect(app.notificationFieldLabel('jobId', 'pcap')).toBe('Job');
-      expect(app.notificationFieldLabel('nodeId', 'pcap')).toBe('Node');
-      expect(app.notificationFieldLabel('user', 'pcap')).toBe('User');
-      expect(app.notificationFieldLabel('size', 'pcap')).toBe('Size');
-      expect(app.notificationFieldLabel('timeframe', 'pcap')).toBe('Time Range');
-      expect(app.notificationFieldLabel('report', 'report')).toBe('Report');
-      expect(app.notificationFieldLabel('Node', 'metric')).toBe('Node');
-      expect(app.notificationFieldLabel('Metric', 'metric')).toBe('Metric Datapoint');
-      expect(app.notificationFieldLabel('Operator', 'metric')).toBe('Condition Operator');
-      expect(app.notificationFieldLabel('Threshold', 'metric')).toBe('Threshold');
-      expect(app.notificationFieldLabel('Value', 'metric')).toBe('Value');
-      expect(app.notificationFieldLabel('Duration', 'metric')).toBe('Duration');
-      expect(app.notificationFieldLabel('Triggered', 'metric')).toBe('Triggered');
-    });
-
-    it('leaves other field names as-is', () => {
-      expect(app.notificationFieldLabel('src_ip', 'pcap')).toBe('src_ip');
-      expect(app.notificationFieldLabel('id', 'metric')).toBe('id');
-      expect(app.notificationFieldLabel('toString', 'report')).toBe('toString');
-    });
-
-    it('leaves field names from other sources as-is', () => {
-      expect(app.notificationFieldLabel('Metric', 'agent_ai')).toBe('Metric');
-      expect(app.notificationFieldLabel('user', 'client')).toBe('user');
-      expect(app.notificationFieldLabel('jobId', undefined)).toBe('jobId');
-    });
-  });
-
   describe('loadNotifications', () => {
     it('skips loading when username is missing or unlicensed or notifications not started', async () => {
       const mockPapiGet = jest.fn();

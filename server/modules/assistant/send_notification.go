@@ -26,7 +26,7 @@ import (
 	"github.com/google/uuid"
 )
 
-// Marks a model link whose label reads like a server button; no server label contains it.
+// Marks every link the model adds; no server label contains it.
 const modelLinkPrefix = "🔗 "
 
 // Temporary: remove once deterministic automation actions send triage notifications.
@@ -127,7 +127,7 @@ func (t *SendNotificationTool) GetSchema() model.JSONSchema {
 				},
 				"links": {
 					Type:        "object",
-					Description: `Optional dict of link label:URL pointing back into SOC (e.g., {"View alert": "/#/alerts?q=_id:abc123"}). Use descriptive labels: labels that read like SOC's own buttons, such as view or download, get a 🔗 prefix.`,
+					Description: `Optional dict of link label:URL pointing back into SOC (e.g., {"View alert": "/#/alerts?q=_id:abc123"}). Use descriptive labels; each gets a 🔗 prefix, so don't add one.`,
 				},
 			},
 			Required: []string{"title", "summary"},
@@ -231,29 +231,13 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 		Links:     stringifyValues(args.Links),
 	}
 
-	// SOC shows the server's labels as its own buttons, so model links that read like them are marked.
-	var relabeled []string
-	for label := range payload.Links {
-		if model.IsServerNotificationLink(label) {
-			relabeled = append(relabeled, label)
+	// SOC shows the server's labels as its own buttons, so no model link may read like one.
+	if len(payload.Links) > 0 {
+		links := make(map[string]string, len(payload.Links))
+		for label, link := range payload.Links {
+			links[modelLinkPrefix+label] = link
 		}
-	}
-	if len(relabeled) > 0 {
-		// Sorted so a prefixed label that's already taken gets the same numbered suffix on every run.
-		slices.Sort(relabeled)
-		for _, label := range relabeled {
-			link := payload.Links[label]
-			delete(payload.Links, label)
-			target := modelLinkPrefix + label
-			for n := 2; ; n++ {
-				if _, taken := payload.Links[target]; !taken {
-					break
-				}
-				target = fmt.Sprintf("%s%s (%d)", modelLinkPrefix, label, n)
-			}
-			payload.Links[target] = link
-		}
-		logger.WithField("notificationRelabeledLinks", relabeled).Info("prefixed model link labels that match the server's own")
+		payload.Links = links
 	}
 
 	sharedNote := ""
