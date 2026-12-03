@@ -61,27 +61,29 @@ const (
 	NotificationFilterDismissed = "dismissed"
 	NotificationFilterAll       = "all"
 
-	// Link labels the server sets: i18n keys that SOC shows localized.
+	// Link labels the server sets; SOC shows them localized.
 	NotificationLinkView            = "view"
 	NotificationLinkDownload        = "download"
 	NotificationLinkAiInvestigation = "aiInvestigation"
 	NotificationLinkOpenInOnionAi   = "openInOnionAi"
+	NotificationLinkGrid            = "grid"
 )
 
-// NotificationLinkEmoji maps each server link label to the emoji that destinations outside
-// SOC show instead, since they can't localize it. Older SOC notifications store the emoji.
-var NotificationLinkEmoji = map[string]string{
+// NotificationLinkOutbound maps each server link label to the label that destinations outside
+// SOC show instead, since they can't localize it. Older SOC notifications store these labels.
+var NotificationLinkOutbound = map[string]string{
 	NotificationLinkView:            "🌐",
 	NotificationLinkDownload:        "⬇",
 	NotificationLinkAiInvestigation: "🔔",
 	NotificationLinkOpenInOnionAi:   "💬",
+	NotificationLinkGrid:            "SOC",
 }
 
 // IsServerNotificationLink reports whether label is one of the server's link labels, as a
-// key or as its emoji.
+// key or as its outbound label.
 func IsServerNotificationLink(label string) bool {
-	for key, emoji := range NotificationLinkEmoji {
-		if label == key || label == emoji {
+	for key, outbound := range NotificationLinkOutbound {
+		if label == key || label == outbound {
 			return true
 		}
 	}

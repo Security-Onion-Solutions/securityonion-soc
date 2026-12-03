@@ -64,6 +64,8 @@ func TestIsServerNotificationLink(t *testing.T) {
 	assert.True(t, IsServerNotificationLink(NotificationLinkOpenInOnionAi))
 	assert.True(t, IsServerNotificationLink("🌐"))
 	assert.True(t, IsServerNotificationLink("💬"))
+	assert.True(t, IsServerNotificationLink(NotificationLinkGrid))
+	assert.True(t, IsServerNotificationLink("SOC"))
 	assert.False(t, IsServerNotificationLink("View alert"))
 	assert.False(t, IsServerNotificationLink("View"))
 	assert.False(t, IsServerNotificationLink(""))

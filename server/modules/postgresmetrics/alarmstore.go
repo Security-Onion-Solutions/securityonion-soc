@@ -564,7 +564,7 @@ func (s *AlarmstoreImpl) triggerAlarmNotification(ctx context.Context, alarm *mo
 			"Triggered": "true",
 		},
 		Links: map[string]string{
-			model.NotificationLinkView: fmt.Sprintf("/#/grid?tab=metrics&nodeId=%s", url.QueryEscape(nodeID)),
+			model.NotificationLinkGrid: fmt.Sprintf("/#/grid?tab=metrics&nodeId=%s", url.QueryEscape(nodeID)),
 		},
 		Recipients: alarm.Recipients,
 		SilenceKey: fmt.Sprintf("alarm:%s:%s", alarm.ID, nodeID),
@@ -607,7 +607,7 @@ func (s *AlarmstoreImpl) triggerClearedNotification(ctx context.Context, alarm *
 			"Triggered": "false",
 		},
 		Links: map[string]string{
-			model.NotificationLinkView: fmt.Sprintf("/#/grid?tab=metrics&nodeId=%s", url.QueryEscape(nodeID)),
+			model.NotificationLinkGrid: fmt.Sprintf("/#/grid?tab=metrics&nodeId=%s", url.QueryEscape(nodeID)),
 		},
 		Recipients: alarm.Recipients,
 		SilenceKey: fmt.Sprintf("alarm:%s:%s:cleared", alarm.ID, nodeID),

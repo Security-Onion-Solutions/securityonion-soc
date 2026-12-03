@@ -86,11 +86,12 @@ func TestResolveOutboundPayload(t *testing.T) {
 	assert.Equal(t, "https://external.com", resolvedEmpty.Links["Ext"])
 }
 
-func TestResolveOutboundPayload_ServerLinkLabelsBecomeEmoji(t *testing.T) {
+func TestResolveOutboundPayload_ServerLinkLabelsBecomeOutboundLabels(t *testing.T) {
 	payload := &model.NotificationPayload{
 		Links: map[string]string{
 			model.NotificationLinkView:          "/#/job/123",
 			model.NotificationLinkOpenInOnionAi: "/#/assistant/abc",
+			model.NotificationLinkGrid:          "/#/grid?tab=metrics",
 			"View alert":                        "/#/alerts",
 		},
 	}
@@ -99,6 +100,7 @@ func TestResolveOutboundPayload_ServerLinkLabelsBecomeEmoji(t *testing.T) {
 	assert.Equal(t, map[string]string{
 		"🌐":          "/#/job/123",
 		"💬":          "/#/assistant/abc",
+		"SOC":        "/#/grid?tab=metrics",
 		"View alert": "/#/alerts",
 	}, resolved.Links)
 	assert.Contains(t, payload.Links, model.NotificationLinkView)

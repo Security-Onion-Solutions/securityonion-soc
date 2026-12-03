@@ -4,16 +4,18 @@
 // https://securityonion.net/license; you may not use this file except in compliance with the
 // Elastic License 2.0.
 
-// Link labels the server sets, and the emoji older notifications stored, to i18n keys.
+// Link labels the server sets, and the labels older notifications stored, to i18n keys.
 const NOTIFICATION_LINK_KEYS = new Map([
   ['view', 'view'],
   ['download', 'download'],
   ['aiInvestigation', 'aiInvestigation'],
   ['openInOnionAi', 'openInOnionAi'],
+  ['grid', 'view'],
   ['🌐', 'view'],
   ['⬇', 'download'],
   ['🔔', 'aiInvestigation'],
   ['💬', 'openInOnionAi'],
+  ['SOC', 'view'],
 ]);
 
 // Field names the server sets on PCAP, report, and alarm notifications, to i18n keys.

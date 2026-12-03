@@ -96,17 +96,18 @@ describe('notifications.js', () => {
       expect(app.deepLinkLabel('openInOnionAi')).toBe('Open in Onion AI');
       expect(app.deepLinkLabel('view')).toBe('View');
       expect(app.deepLinkLabel('download')).toBe('Download');
+      expect(app.deepLinkLabel('grid')).toBe('View');
     });
 
-    it('localizes the emoji labels older notifications stored', () => {
+    it('localizes the labels older notifications stored', () => {
       expect(app.deepLinkLabel('🔔')).toBe('AI Investigation');
       expect(app.deepLinkLabel('💬')).toBe('Open in Onion AI');
       expect(app.deepLinkLabel('🌐')).toBe('View');
       expect(app.deepLinkLabel('⬇')).toBe('Download');
+      expect(app.deepLinkLabel('SOC')).toBe('View');
     });
 
     it('leaves other labels as-is', () => {
-      expect(app.deepLinkLabel('SOC')).toBe('SOC');
       expect(app.deepLinkLabel('View alert')).toBe('View alert');
       expect(app.deepLinkLabel('delete')).toBe('delete');
       expect(app.deepLinkLabel('constructor')).toBe('constructor');
@@ -117,9 +118,16 @@ describe('notifications.js', () => {
     it('localizes the field names the server sets', () => {
       expect(app.notificationFieldLabel('jobId')).toBe('Job');
       expect(app.notificationFieldLabel('nodeId')).toBe('Node');
-      expect(app.notificationFieldLabel('report')).toBe('Report');
+      expect(app.notificationFieldLabel('user')).toBe('User');
       expect(app.notificationFieldLabel('size')).toBe('Size');
+      expect(app.notificationFieldLabel('timeframe')).toBe('Time Range');
+      expect(app.notificationFieldLabel('report')).toBe('Report');
+      expect(app.notificationFieldLabel('Node')).toBe('Node');
       expect(app.notificationFieldLabel('Metric')).toBe('Metric Datapoint');
+      expect(app.notificationFieldLabel('Operator')).toBe('Condition Operator');
+      expect(app.notificationFieldLabel('Threshold')).toBe('Threshold');
+      expect(app.notificationFieldLabel('Value')).toBe('Value');
+      expect(app.notificationFieldLabel('Duration')).toBe('Duration');
       expect(app.notificationFieldLabel('Triggered')).toBe('Triggered');
     });
 

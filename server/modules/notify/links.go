@@ -32,7 +32,7 @@ func PrefixRelativeLink(link string, srv *server.Server) string {
 }
 
 // ResolveOutboundPayload returns a copy of the notification payload with unsafe links
-// removed, server link labels swapped for their emoji, and any relative links in
+// removed, server link labels swapped for their outbound labels, and any relative links in
 // payload.Links and payload.Attachments prefixed with the server's configured BaseUrl.
 func ResolveOutboundPayload(srv *server.Server, payload *model.NotificationPayload) *model.NotificationPayload {
 	if payload == nil {
@@ -44,8 +44,8 @@ func ResolveOutboundPayload(srv *server.Server, payload *model.NotificationPaylo
 		cleanLinks := database.SanitizeLinks(payload.Links)
 		clone.Links = make(map[string]string, len(cleanLinks))
 		for k, v := range cleanLinks {
-			if emoji, ok := model.NotificationLinkEmoji[k]; ok {
-				k = emoji
+			if outbound, ok := model.NotificationLinkOutbound[k]; ok {
+				k = outbound
 			}
 			clone.Links[k] = PrefixRelativeLink(v, srv)
 		}

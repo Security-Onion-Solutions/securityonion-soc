@@ -309,6 +309,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 		expectToggle  []string
 		expectedLinks map[string]string
 		sharedNote    bool
+		reservedNote  string
 	}{
 		{
 			name:          "top-level chat is shared with its sub-sessions and linked",
@@ -345,16 +346,28 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
 				"View alert":                        "/#/alerts?q=_id:abc",
 			},
-			sharedNote: true,
+			sharedNote:   true,
+			reservedNote: "Links labeled 💬 were left out",
 		},
 		{
 			name:      "model cannot use the server's link labels",
 			sessionId: "root",
-			params:    `{"title": "T", "summary": "S", "links": {"view": "https://evil.example", "💬": "https://evil.example", "openInOnionAi": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
+			params:    `{"title": "T", "summary": "S", "links": {"view": "https://evil.example", "💬": "https://evil.example", "openInOnionAi": "https://evil.example", "SOC": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
 				"View alert": "/#/alerts?q=_id:abc",
 			},
+			reservedNote: "Links labeled SOC, openInOnionAi, view, 💬 were left out",
+		},
+		{
+			name:      "relayed notification links lose their reserved labels, with a note",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`,
+			sessions:  tree(),
+			expectedLinks: map[string]string{
+				"View alert": "/#/alerts",
+			},
+			reservedNote: "Links labeled download were left out",
 		},
 		{
 			name:          "share failure still sends the notification",
@@ -403,6 +416,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:        `{"title": "T", "summary": "S", "links": {"🔔": "https://evil.example"}}`,
 			sessions:      triageTree,
 			expectedLinks: alertLink,
+			reservedNote:  "Links labeled 🔔 were left out",
 		},
 		{
 			name:      "alert triage drops model links to the same alert but keeps others",
@@ -471,6 +485,11 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 				assert.Contains(t, result.Result, "now shared")
 			} else {
 				assert.NotContains(t, result.Result, "now shared")
+			}
+			if tc.reservedNote != "" {
+				assert.Contains(t, result.Result, tc.reservedNote)
+			} else {
+				assert.NotContains(t, result.Result, "reserved")
 			}
 		})
 	}
