@@ -166,9 +166,17 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 			expectedError: true,
 		},
 		{
-			name:          "invalid template",
-			params:        `{"content": "Just a title\n===\nno query directive"}`,
-			expectedError: true,
+			name:   "invalid template",
+			params: `{"content": "Just a title\n===\nno query directive"}`,
+			assertResult: func(t *testing.T, result *model.ToolResponse, store *server.MemConfigStore) {
+				msg := result.Result.(string)
+				assert.True(t, strings.HasPrefix(msg, "Template not saved: "))
+				assert.Contains(t, msg, "must define at least one")
+				assert.NotContains(t, msg, "ERROR_")
+
+				settings, _ := store.GetSettings(context.Background(), false)
+				assert.Empty(t, settingByIDSuffix(settings, "generic_report2__md").Value)
+			},
 		},
 		{
 			name:          "invalid params",

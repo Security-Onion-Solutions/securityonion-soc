@@ -76,7 +76,7 @@ func TestRecordAssessmentTool_Execute(t *testing.T) {
 
 			if tt.wantErr != "" {
 				require.Error(t, err)
-				assert.Contains(t, err.Error(), tt.wantErr)
+				assert.Equal(t, tt.wantErr, err.Error())
 				assert.Nil(t, result)
 
 				return

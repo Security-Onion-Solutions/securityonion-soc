@@ -3803,6 +3803,9 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 				model.Automation{DisplayName: "Nightly"}))
 
 			assert.Equal(t, c.wantStatus, w.Code)
+			if c.err == errAutomationParamsStub {
+				assert.Equal(t, "ERROR_AUTOMATION_PARAMS_INVALID", w.Body.String())
+			}
 		})
 	}
 }

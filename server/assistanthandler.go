@@ -2343,8 +2343,10 @@ func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Requ
 		web.Respond(w, r, http.StatusNotFound, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_KIND_NOT_FOUND"):
 		web.Respond(w, r, http.StatusBadRequest, err)
-	case strings.Contains(err.Error(), "ERROR_AUTOMATION_PARAMS_INVALID"),
-		strings.Contains(err.Error(), "ERROR_LICENSE_INVALID"):
+	case strings.Contains(err.Error(), "ERROR_AUTOMATION_PARAMS_INVALID"):
+		log.FromContext(r.Context()).WithError(err).Warn("invalid automation request")
+		web.Respond(w, r, http.StatusBadRequest, errors.New("ERROR_AUTOMATION_PARAMS_INVALID"))
+	case strings.Contains(err.Error(), "ERROR_LICENSE_INVALID"):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_SYSTEM_AUTOMATION_UNDELETABLE"):
 		web.Respond(w, r, http.StatusForbidden, err)

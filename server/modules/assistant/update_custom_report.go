@@ -38,7 +38,8 @@ func (t *UpdateCustomReportTool) GetDescription() string {
 	return "Author, update, or clear a custom report for Security Onion. The template is saved as a grid " +
 		"configuration setting and deployed to the grid. Custom reports fill 9 fixed slots: slot 1 is the " +
 		"shipped example and slots 2-9 are user-fillable, and without a 'filename' the report goes into the " +
-		"next free slot. Pass an empty 'content' with a 'filename' to clear that report and free its slot."
+		"next free slot. Pass an empty 'content' with a 'filename' to clear that report and free its slot. " +
+		"A template that fails validation is not saved and the result says why; fix it and call again."
 }
 
 func (t *UpdateCustomReportTool) GetSchema() model.JSONSchema {
@@ -173,7 +174,9 @@ func (t *UpdateCustomReportTool) Execute(ctx context.Context, srv *server.Server
 
 	if err = validateReportTemplate(args.Content); err != nil {
 		logger.WithError(err).Warn("authored report template failed validation")
-		return nil, fmt.Errorf("ERROR_ASSISTANT_REPORT_TEMPLATE_INVALID: %w", err)
+		// A result rather than an error, so the model gets the reason it needs to fix the template.
+		result.Result = fmt.Sprintf("Template not saved: %s", err)
+		return result, nil
 	}
 
 	target, updating, err := selectReportSlot(custom, args.Filename)
@@ -248,7 +251,7 @@ func selectReportSlot(custom []reportSlot, filename string) (reportSlot, bool, e
 		}
 	}
 
-	return reportSlot{}, false, fmt.Errorf("ERROR_ASSISTANT_ALL_REPORT_SLOTS_IN_USE")
+	return reportSlot{}, false, errors.New("ERROR_ASSISTANT_ALL_REPORT_SLOTS_IN_USE")
 }
 
 func deployReportModule(ctx context.Context, srv *server.Server, logger log.Interface) bool {
