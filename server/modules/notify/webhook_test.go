@@ -265,8 +265,8 @@ func TestWebhookChannelSendSlackAbsoluteLinks(t *testing.T) {
 		Title:    "PCAP #1002",
 		Severity: model.NotificationSeverityInfo,
 		Links: map[string]string{
-			"🌐": "https://soc.example.com/#/job/1002",
-			"⬇": "https://soc.example.com/api/stream/1002?ext=pcap",
+			model.NotificationLinkView:     "https://soc.example.com/#/job/1002",
+			model.NotificationLinkDownload: "https://soc.example.com/api/stream/1002?ext=pcap",
 		},
 	}
 
@@ -298,7 +298,7 @@ func TestWebhookChannelSendSlackWithRelativeLinkNoBaseUrl_NoCorruptedHtmlChars(t
 		Title:    "PCAP #1002",
 		Severity: model.NotificationSeverityInfo,
 		Links: map[string]string{
-			"🌐": "/#/job/1002",
+			model.NotificationLinkView: "/#/job/1002",
 		},
 	}
 
@@ -467,7 +467,7 @@ func TestWebhookChannelSendSlack_WithBaseUrl_PrefixesRelativeLink(t *testing.T) 
 		Title:    "PCAP #1002",
 		Severity: model.NotificationSeverityInfo,
 		Links: map[string]string{
-			"🌐": "/#/job/1002",
+			model.NotificationLinkView: "/#/job/1002",
 		},
 	}
 
@@ -504,7 +504,7 @@ func TestWebhookChannelSendMatrix_WithBaseUrl_PrefixesRelativeLink(t *testing.T)
 		Title:    "PCAP #1002",
 		Severity: model.NotificationSeverityInfo,
 		Links: map[string]string{
-			"🌐": "/#/job/1002",
+			model.NotificationLinkView: "/#/job/1002",
 		},
 	}
 
@@ -537,7 +537,7 @@ func TestWebhookChannelSendGeneric_WithBaseUrl_PrefixesRelativeLink(t *testing.T
 		Title:    "PCAP #1002",
 		Severity: model.NotificationSeverityInfo,
 		Links: map[string]string{
-			"🌐": "/#/job/1002",
+			model.NotificationLinkView: "/#/job/1002",
 		},
 		Attachments: []model.Attachment{
 			{Filename: "data.pcap", URL: "/api/stream/1002"},

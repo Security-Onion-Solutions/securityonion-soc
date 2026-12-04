@@ -57,12 +57,15 @@ func TestAlarmstore_TriggerNotificationFields(t *testing.T) {
 	require.Len(t, fakeNotifier.InputPayloads, 1)
 	assert.Equal(t, "true", fakeNotifier.InputPayloads[0].Fields["Triggered"])
 	assert.NotContains(t, fakeNotifier.InputPayloads[0].Fields, "Status")
+	gridLink := map[string]string{model.NotificationLinkGrid: "/#/grid?tab=metrics&nodeId=node-1"}
+	assert.Equal(t, gridLink, fakeNotifier.InputPayloads[0].Links)
 
 	// 2. Trigger cleared notification -> Triggered must be "false"
 	store.triggerClearedNotification(ctx, alarm, "node-1", "45", 300)
 	require.Len(t, fakeNotifier.InputPayloads, 2)
 	assert.Equal(t, "false", fakeNotifier.InputPayloads[1].Fields["Triggered"])
 	assert.NotContains(t, fakeNotifier.InputPayloads[1].Fields, "Status")
+	assert.Equal(t, gridLink, fakeNotifier.InputPayloads[1].Links)
 }
 
 type stateRow struct {

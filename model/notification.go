@@ -60,7 +60,24 @@ const (
 	NotificationFilterUnread    = "unread"
 	NotificationFilterDismissed = "dismissed"
 	NotificationFilterAll       = "all"
+
+	// Link labels the server sets; SOC shows them localized.
+	NotificationLinkView            = "view"
+	NotificationLinkDownload        = "download"
+	NotificationLinkAiInvestigation = "aiInvestigation"
+	NotificationLinkOpenInOnionAi   = "openInOnionAi"
+	NotificationLinkGrid            = "grid"
 )
+
+// NotificationLinkOutbound maps each server link label to the label that destinations outside
+// SOC show instead, since they can't localize it. Older SOC notifications store these labels.
+var NotificationLinkOutbound = map[string]string{
+	NotificationLinkView:            "🌐",
+	NotificationLinkDownload:        "⬇",
+	NotificationLinkAiInvestigation: "🔔",
+	NotificationLinkOpenInOnionAi:   "💬",
+	NotificationLinkGrid:            "SOC",
+}
 
 // DefaultDestinationSOCBellConfig returns the default DestinationConfig for the built-in SOC Notification Bell.
 // The Name field is left empty so the client side can determine the localized display name.
