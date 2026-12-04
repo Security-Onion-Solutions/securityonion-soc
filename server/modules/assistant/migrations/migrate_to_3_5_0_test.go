@@ -20,20 +20,28 @@ import (
 )
 
 type fakeSettings struct {
-	skills     []model.StoredSkill
-	agents     []model.StoredAgent
-	writes     int
-	failSkills bool
-	failAgents bool
+	skills         []model.StoredSkill
+	agents         []model.StoredAgent
+	writes         int
+	failSkills     bool
+	failAgents     bool
+	failReadSkills bool
+	failReadAgents bool
 }
 
 var errUnavailable = errors.New("unavailable")
 
 func (f *fakeSettings) ReadSkills(ctx context.Context) ([]model.StoredSkill, error) {
+	if f.failReadSkills {
+		return nil, errUnavailable
+	}
 	return slices.Clone(f.skills), nil
 }
 
 func (f *fakeSettings) ReadAgents(ctx context.Context) ([]model.StoredAgent, error) {
+	if f.failReadAgents {
+		return nil, errUnavailable
+	}
 	return slices.Clone(f.agents), nil
 }
 
@@ -140,6 +148,47 @@ func TestMigrateTo350(t *testing.T) {
 			assert.Equal(t, tc.wantLogged, logged)
 		})
 	}
+}
+
+func TestMigrateTo350WritesNothingWhenAReadFails(t *testing.T) {
+	tests := map[string]func(*fakeSettings){
+		"skills read fails": func(f *fakeSettings) { f.failReadSkills = true },
+		"agents read fails": func(f *fakeSettings) { f.failReadAgents = true },
+	}
+
+	for name, fail := range tests {
+		t.Run(name, func(t *testing.T) {
+			skills := []model.StoredSkill{{Name: "ManageReports", Tools: []string{"query_reports"}}}
+			settings := &fakeSettings{skills: skills, agents: scoutGranted("ManageReports")}
+			fail(settings)
+			h := memory.New()
+			ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
+
+			Run(ctx, settings)
+
+			assert.Zero(t, settings.writes)
+			assert.Equal(t, skills, settings.skills)
+			assert.Equal(t, []string{"ManageReports"}, settings.agents[0].AllowedSkills)
+			if assert.Len(t, h.Entries, 1) {
+				assert.Equal(t, "3.5.0", h.Entries[0].Fields.Get("migrationVersion"))
+			}
+		})
+	}
+}
+
+func TestRunHaltsAtFirstFailure(t *testing.T) {
+	original := releases
+	defer func() { releases = original }()
+
+	var ran []string
+	releases = []release{
+		{"1.0.0", func(context.Context, Settings) error { ran = append(ran, "1.0.0"); return errUnavailable }},
+		{"2.0.0", func(context.Context, Settings) error { ran = append(ran, "2.0.0"); return nil }},
+	}
+
+	Run(context.Background(), &fakeSettings{})
+
+	assert.Equal(t, []string{"1.0.0"}, ran)
 }
 
 func TestMigrateTo350KeepsSkillsWhenAgentsWriteFails(t *testing.T) {

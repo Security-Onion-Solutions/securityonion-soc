@@ -8,6 +8,8 @@ package migrations
 import (
 	"context"
 
+	"github.com/apex/log"
+
 	"github.com/security-onion-solutions/securityonion-soc/model"
 )
 
@@ -20,8 +22,23 @@ type Settings interface {
 	UpdateAgents(ctx context.Context, mutate func([]model.StoredAgent) []model.StoredAgent) error
 }
 
-// Run applies each release's migration in order. It runs at every start, so each one must
-// write nothing once its data is migrated.
+type release struct {
+	version string
+	migrate func(context.Context, Settings) error
+}
+
+// In version order.
+var releases = []release{
+	{"3.5.0", migrateTo350},
+}
+
+// Run halts at the first failure, so no migration runs on data an earlier one hasn't finished.
+// It runs at every start, so each migration must write nothing once its data is migrated.
 func Run(ctx context.Context, settings Settings) {
-	migrateTo350(ctx, settings)
+	for _, r := range releases {
+		if err := r.migrate(ctx, settings); err != nil {
+			log.FromContext(ctx).WithError(err).WithField("migrationVersion", r.version).Error("unable to apply assistant migration, halting migrations; retrying at the next start")
+			return
+		}
+	}
 }

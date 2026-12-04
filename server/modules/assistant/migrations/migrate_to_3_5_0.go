@@ -7,6 +7,7 @@ package migrations
 
 import (
 	"context"
+	"fmt"
 	"slices"
 
 	"github.com/apex/log"
@@ -28,18 +29,14 @@ func isShadowedCustomSkill(s model.StoredSkill) bool {
 
 // migrateTo350 rewrites the 3.4 skills that 3.5 renamed or made built-in. Agents are
 // written first, so a failed skills write never leaves a 3.4 grant resolving to a built-in.
-func migrateTo350(ctx context.Context, settings Settings) {
-	logger := log.FromContext(ctx)
-
+func migrateTo350(ctx context.Context, settings Settings) error {
 	skills, err := settings.ReadSkills(ctx)
 	if err != nil {
-		logger.WithError(err).Error("unable to read skills to migrate from 3.4")
-		return
+		return fmt.Errorf("reading skills: %w", err)
 	}
 	agents, err := settings.ReadAgents(ctx)
 	if err != nil {
-		logger.WithError(err).Error("unable to read agents to migrate from 3.4")
-		return
+		return fmt.Errorf("reading agents: %w", err)
 	}
 
 	shadowed := slices.DeleteFunc(slices.Clone(skills), func(s model.StoredSkill) bool { return !isShadowedCustomSkill(s) })
@@ -59,26 +56,26 @@ func migrateTo350(ctx context.Context, settings Settings) {
 			return renameTuningGrants(agents)
 		})
 		if err != nil {
-			logger.WithError(err).Error("unable to migrate 3.4 skill grants; retrying at the next start")
-			return
+			return fmt.Errorf("migrating skill grants: %w", err)
 		}
 	}
 
 	if !slices.ContainsFunc(skills, func(s model.StoredSkill) bool { return slices.Contains(stale, s.Name) }) {
-		return
+		return nil
 	}
 
 	if err = settings.UpdateSkills(ctx, migrateStoredSkills); err != nil {
-		logger.WithError(err).Error("unable to migrate 3.4 skills; retrying at the next start")
-		return
+		return fmt.Errorf("migrating skills: %w", err)
 	}
 
 	for _, s := range shadowed {
-		logger.WithFields(log.Fields{
+		log.FromContext(ctx).WithFields(log.Fields{
 			"skillName": s.Name,
 			"tools":     s.Tools,
 		}).Error("deleted a custom skill saved before 3.5 under what is now a built-in skill name, and removed it from agents; recreate it under another name")
 	}
+
+	return nil
 }
 
 func migrateStoredSkills(skills []model.StoredSkill) []model.StoredSkill {
