@@ -10,7 +10,6 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
-	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +23,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
+	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/migrations"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -931,7 +931,6 @@ type fakeConfigstore struct {
 	settings []*model.Setting
 	written  []string
 	err      error
-	failId   string
 }
 
 func (f *fakeConfigstore) GetSettings(ctx context.Context, includeDefault bool) ([]*model.Setting, error) {
@@ -965,9 +964,6 @@ func (f *fakeConfigstore) UpdateSetting(ctx context.Context, setting *model.Sett
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
-	}
-	if setting.Id == f.failId {
-		return errors.New("unavailable")
 	}
 	f.written = append(f.written, setting.Value)
 	f.value = setting.Value
@@ -1136,109 +1132,10 @@ func storedScoutSkills(t *testing.T, store *fakeConfigstore) []string {
 	return agent.AllowedSkills
 }
 
-func TestMigrateSkills35(t *testing.T) {
-	tests := map[string]struct {
-		skills     string
-		scout      string
-		wantSkills string
-		wantScout  []string
-		wantLogged []any
-	}{
-		"an edited Tuning becomes the flagged ManageDetections": {
-			skills:     `{"name":"Tuning","enabled":false,"persona":"be careful"}`,
-			scout:      `["Hunt","Tuning"]`,
-			wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"be careful","system":true}`,
-			wantScout:  []string{"Hunt", "ManageDetections"},
-		},
-		"a saved ManageDetections wins over Tuning": {
-			skills: `{"name":"Tuning","enabled":false}
-{"name":"ManageDetections","enabled":true,"tools":null,"persona":"newer","system":true}`,
-			scout:      `["ManageDetections","Tuning"]`,
-			wantSkills: `{"name":"ManageDetections","enabled":true,"tools":null,"persona":"newer","system":true}`,
-			wantScout:  []string{"ManageDetections"},
-		},
-		"3.4 custom skills under built-in names are deleted, with or without tools": {
-			skills: `{"name":"ManageReports","tools":["query_reports"]}
-{"name":"Schedules"}
-{"name":"Mine","tools":["query_events"],"persona":""}`,
-			scout:      `["Hunt","ManageReports","Schedules","Mine"]`,
-			wantSkills: `{"name":"Mine","tools":["query_events"],"persona":""}`,
-			wantScout:  []string{"Hunt", "Mine"},
-			wantLogged: []any{"ManageReports", "Schedules"},
-		},
-		"a 3.4 custom ManageDetections does not block Tuning": {
-			skills: `{"name":"Tuning","enabled":false}
-{"name":"ManageDetections","tools":["query_detections"]}`,
-			scout:      `["Tuning","ManageDetections"]`,
-			wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","system":true}`,
-			wantScout:  []string{"ManageDetections"},
-			wantLogged: []any{"ManageDetections"},
-		},
-		"only grants to migrate": {
-			scout:     `["Hunt","Tuning"]`,
-			wantScout: []string{"Hunt", "ManageDetections"},
-		},
-		"nothing to migrate": {
-			skills:     `{"name":"ManageReports","system":true}`,
-			scout:      `["Hunt","ManageReports"]`,
-			wantSkills: `{"name":"ManageReports","system":true}`,
-			wantScout:  []string{"Hunt", "ManageReports"},
-		},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			ac, store := manageReportsCoordinator(tc.skills, tc.scout)
-			h := memory.New()
-			ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
-
-			ac.migrateSkills35(ctx)
-			written := len(store.written)
-			ac.migrateSkills35(ctx)
-
-			assert.Equal(t, written, len(store.written), "a second start has nothing to migrate")
-			assert.Equal(t, tc.wantSkills, store.settings[0].Value)
-			assert.Equal(t, tc.wantScout, storedScoutSkills(t, store))
-
-			var logged []any
-			for _, e := range h.Entries {
-				if e.Level == log.ErrorLevel {
-					logged = append(logged, e.Fields.Get("skillName"))
-				}
-			}
-			assert.Equal(t, tc.wantLogged, logged)
-		})
-	}
-}
-
-func TestMigrateSkills35KeepsSkillsWhenAgentsWriteFails(t *testing.T) {
-	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
-	store.err = errors.New("unavailable")
-
-	ac.migrateSkills35(context.Background())
-
-	assert.Equal(t, `{"name":"ManageReports","tools":["query_reports"]}`, store.settings[0].Value)
-}
-
-func TestMigrateSkills35FinishesAfterSkillsWriteFails(t *testing.T) {
-	ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}
-{"name":"ManageReports","tools":["query_reports"]}`, `["Tuning","ManageReports"]`)
-	store.failId = ConfigSettingSkills
-
-	ac.migrateSkills35(context.Background())
-	assert.Equal(t, []string{"ManageDetections"}, storedScoutSkills(t, store))
-	assert.Contains(t, store.settings[0].Value, `"name":"Tuning"`)
-
-	store.failId = ""
-	ac.migrateSkills35(context.Background())
-
-	assert.Equal(t, []string{"ManageDetections"}, storedScoutSkills(t, store))
-	assert.Equal(t, `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","system":true}`, store.settings[0].Value)
-}
-
 func TestGrantAfterMigrationSurvivesReload(t *testing.T) {
 	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
-	ac.migrateSkills35(context.Background())
+	migrations.Run(context.Background(), storedSettings{ac})
+	assert.Empty(t, storedScoutSkills(t, store))
 
 	require.NoError(t, ac.SaveAgent(context.Background(), "Scout", &model.StoredAgent{Name: "Scout", Enabled: enabledPtr(false), AllowedSkills: []string{"ManageReports"}, CanDelegateTo: []string{}}))
 	ac.reloadAgentConfiguration(context.Background())

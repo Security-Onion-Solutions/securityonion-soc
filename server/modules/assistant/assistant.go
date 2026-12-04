@@ -32,6 +32,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/database"
+	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/migrations"
 	modcontext "github.com/security-onion-solutions/securityonion-soc/server/modules/context"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/detections"
 	"github.com/security-onion-solutions/securityonion-soc/web"
@@ -925,7 +926,9 @@ func (ac *AssistantCoordinator) Start() error {
 	ac.sweepOrphanedAutomationWork(ac.srv.Context)
 
 	if ac.isAgentic {
-		ac.migrateSkills35(ac.srv.Context)
+		if ac.srv.Configstore != nil {
+			migrations.Run(ac.srv.Context, storedSettings{ac})
+		}
 		ac.reloadAgentConfiguration(ac.srv.Context)
 	}
 
