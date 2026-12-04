@@ -31,6 +31,11 @@ const USER_PASSWORD_INVALID_RX = /["'$&!]/;
 
 const MAX_OVERRIDE_NOTE_LENGTH = 150;
 
+// Long enough for the browser to publish the cleared live region before the new text lands.
+const ANNOUNCE_DELAY_MS = 100;
+const ANNOUNCEMENT_REGION_IDS = ['alert-announcement', 'status-announcement'];
+const ANNOUNCEMENT_REGIONS = { error: 'alertAnnouncement', warning: 'alertAnnouncement', info: 'statusAnnouncement', tip: 'statusAnnouncement' };
+
 // Markdown can carry untrusted text, so nothing in it may fetch a URL on render.
 const MARKDOWN_PURIFY_CONFIG = {
   USE_PROFILES: { html: true },
@@ -241,6 +246,10 @@ $(document).ready(function () {
           warningMessage: "",
           infoMessage: "",
           tipMessage: "",
+          alertAnnouncement: "",
+          statusAnnouncement: "",
+          announceTimers: {},
+          announcedBanners: {},
           disclaimerMessage: "",
           disclaimerTitle: "",
           disclaimerClose: "",
@@ -386,6 +395,10 @@ $(document).ready(function () {
           'closeDisclaimerOnNav'
         ],
         'selectedGridId': 'onGridSelected',
+        'error': 'clearClosedAnnouncements',
+        'warning': 'clearClosedAnnouncements',
+        'info': 'clearClosedAnnouncements',
+        'tip': 'clearClosedAnnouncements',
       },
       methods: {
         ...Object.assign({}, ...rootMethods),
@@ -1417,7 +1430,8 @@ $(document).ready(function () {
 
           this.error = true;
           this.errorMessage = this.localizeMessage(msg);
-          
+          this.announce(this.errorMessage, 'error');
+
           if (this.debug && msg && msg.stack) {
             console.log(msg.stack);
           }
@@ -1429,10 +1443,12 @@ $(document).ready(function () {
           } else {
             this.warningMessage = this.localizeMessage(msg);
           }
+          this.announce(this.warningMessage, 'warning');
         },
         showInfo(msg) {
           this.info = true;
           this.infoMessage = msg;
+          this.announce(msg, 'info');
         },
         showTip(msg, timeout) {
           this.error = false;
@@ -1441,11 +1457,55 @@ $(document).ready(function () {
 
           this.tip = true;
           this.tipMessage = msg;
+          this.announce(msg, 'tip');
           if (timeout) {
             this.currentTipTimeout = timeout;
           } else {
             this.currentTipTimeout = this.tipTimeout;
           }
+        },
+        announce(msg, banner) {
+          // The banners mount already filled, which screen readers skip, so mirror them into live regions that are always present.
+          const region = ANNOUNCEMENT_REGIONS[banner];
+          const text = new DOMParser().parseFromString(String(msg || ''), 'text/html').body.textContent;
+          // Clear, then refill after a real delay so a repeated message is still a change and gets read again.
+          this.clearAnnouncement(region);
+          this.announcedBanners[region] = banner;
+          this.announceTimers[region] = setTimeout(() => {
+            // Hidden again before the text lands (even in the same tick, which no watcher sees), so stay silent.
+            if (!this[banner]) return;
+            this.exposeAnnouncementsToModals();
+            this[region] = text;
+          }, ANNOUNCE_DELAY_MS);
+        },
+        clearAnnouncement(region) {
+          clearTimeout(this.announceTimers[region]);
+          this[region] = '';
+        },
+        clearClosedAnnouncements() {
+          // Once the banner a region is reading closes, drop its text so browse mode doesn't find a stale message.
+          // Clearing is silent; refilling with a still-open sibling's text would read it again.
+          Object.entries(this.announcedBanners).forEach(([region, banner]) => {
+            if (!this[banner]) this.clearAnnouncement(region);
+          });
+        },
+        exposeAnnouncementsToModals() {
+          // Some browsers hide live regions outside an open aria-modal element, so the topmost open one owns them; an id may have only one owner.
+          const modals = [...document.querySelectorAll('[aria-modal="true"]')];
+          const owner = modals.filter(modal => modal.closest('.v-overlay')?.classList.contains('v-overlay--active')).at(-1);
+          modals.forEach(modal => {
+            const owns = (modal.getAttribute('aria-owns') || '').split(' ').filter(id => id && !ANNOUNCEMENT_REGION_IDS.includes(id));
+            if (modal === owner) owns.push(...ANNOUNCEMENT_REGION_IDS);
+            if (owns.length) {
+              modal.setAttribute('aria-owns', owns.join(' '));
+            } else {
+              modal.removeAttribute('aria-owns');
+            }
+          });
+        },
+        muteSnackbarLiveRegion(vnode) {
+          // The announce() regions already read banners; Vuetify's own snackbar region would read them again, piece by piece.
+          vnode.el?.querySelectorAll('.v-snackbar__content[aria-live]').forEach(el => el.setAttribute('aria-live', 'off'));
         },
         showDisclaimer(msg, title, closeButton, storageKey) {
           const saved = localStorage.getItem(storageKey);
