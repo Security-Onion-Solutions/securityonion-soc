@@ -1741,7 +1741,7 @@ func (h *AssistantHandler) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary      Save an Assistant Skill
-// @Description  Create or update a single skill definition, merged into the stored set by the server.
+// @Description  Create or update a single skill definition, merged into the stored set by the server. The name Tuning is reserved.
 // @Tags         Assistant
 // @Security     bearer[config/write]
 // @Param        name     path  string             true  "Skill name"
@@ -1751,6 +1751,7 @@ func (h *AssistantHandler) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 // @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
+// @Failure      409           "A rename targets a name already in use, or the name is reserved"
 // @Failure      500           "Internal SOC error; review SOC logs"
 // @Router       /connect/assistant/skills/{name} [put]
 func (h *AssistantHandler) SaveSkill(w http.ResponseWriter, r *http.Request) {

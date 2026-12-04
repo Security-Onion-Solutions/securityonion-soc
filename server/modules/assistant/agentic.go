@@ -235,8 +235,6 @@ func (ac *AssistantCoordinator) migrateSkills35(ctx context.Context) {
 	}
 }
 
-// migrateStoredSkills makes Tuning the flagged ManageDetections, unless one is already
-// saved, and drops 3.4 custom skills that share a 3.5 built-in name.
 func migrateStoredSkills(skills []model.StoredSkill) []model.StoredSkill {
 	manageSaved := slices.ContainsFunc(skills, func(s model.StoredSkill) bool { return s.Name == manageDetectionsSkill && s.System })
 
@@ -860,7 +858,7 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 		return errors.New("ERROR_SKILL_NAME_REQUIRED")
 	}
 
-	// Reserved while migrateSkills35 ships, which would take a new Tuning for the 3.4 one.
+	// Reserved while migrateSkills35 ships, since it treats any stored Tuning as the 3.4 skill.
 	if skill.Name == legacyTuningSkill {
 		return ErrNameConflict
 	}

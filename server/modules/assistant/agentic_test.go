@@ -931,6 +931,7 @@ type fakeConfigstore struct {
 	settings []*model.Setting
 	written  []string
 	err      error
+	failId   string
 }
 
 func (f *fakeConfigstore) GetSettings(ctx context.Context, includeDefault bool) ([]*model.Setting, error) {
@@ -964,6 +965,9 @@ func (f *fakeConfigstore) UpdateSetting(ctx context.Context, setting *model.Sett
 	defer f.mu.Unlock()
 	if f.err != nil {
 		return f.err
+	}
+	if setting.Id == f.failId {
+		return errors.New("unavailable")
 	}
 	f.written = append(f.written, setting.Value)
 	f.value = setting.Value
@@ -1214,6 +1218,22 @@ func TestMigrateSkills35KeepsSkillsWhenAgentsWriteFails(t *testing.T) {
 	ac.migrateSkills35(context.Background())
 
 	assert.Equal(t, `{"name":"ManageReports","tools":["query_reports"]}`, store.settings[0].Value)
+}
+
+func TestMigrateSkills35FinishesAfterSkillsWriteFails(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}
+{"name":"ManageReports","tools":["query_reports"]}`, `["Tuning","ManageReports"]`)
+	store.failId = ConfigSettingSkills
+
+	ac.migrateSkills35(context.Background())
+	assert.Equal(t, []string{"ManageDetections"}, storedScoutSkills(t, store))
+	assert.Contains(t, store.settings[0].Value, `"name":"Tuning"`)
+
+	store.failId = ""
+	ac.migrateSkills35(context.Background())
+
+	assert.Equal(t, []string{"ManageDetections"}, storedScoutSkills(t, store))
+	assert.Equal(t, `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","system":true}`, store.settings[0].Value)
 }
 
 func TestGrantAfterMigrationSurvivesReload(t *testing.T) {
