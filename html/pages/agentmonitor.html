@@ -13,7 +13,7 @@
     </v-col>
     <v-spacer></v-spacer>
     <v-col style="flex: 0 0 auto;" class="pa-0">
-      <v-toolbar class="so-toolbar elevation-0" variant="flat">
+      <v-toolbar class="so-toolbar elevation-0 mb-4" variant="flat">
         <v-btn icon variant="flat" class="circle-button mx-2" @click.stop="togglePaused()" data-aid="agentmonitor_pause" :title="paused ? i18n.agentMonitorResume : i18n.agentMonitorPause" :aria-label="paused ? i18n.agentMonitorResume : i18n.agentMonitorPause">
           <v-icon>{{ paused ? 'fa-play' : 'fa-pause' }}</v-icon>
         </v-btn>
