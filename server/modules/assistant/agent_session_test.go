@@ -752,9 +752,9 @@ func TestRunAgentSession_ChildHeldToItsOwnGrants(t *testing.T) {
 		ran = true
 		return &model.ToolResponse{ToolName: "create_schedule"}, nil
 	}}
-	f.ac.SkillLibrary["Schedule"] = model.Skill{Name: "Schedule", Tools: []string{"create_schedule"}, Enabled: true}
+	f.ac.SkillLibrary["ManageSchedules"] = model.Skill{Name: "ManageSchedules", Tools: []string{"create_schedule"}, Enabled: true}
 	hunter := f.ac.agents["Hunter"]
-	hunter.AllowedSkills = []string{"Hunt", "Schedule"}
+	hunter.AllowedSkills = []string{"Hunt", "ManageSchedules"}
 	f.ac.agents["Hunter"] = hunter
 
 	res, err := f.ac.RunAgentSession(userCtx(), baseRequest())

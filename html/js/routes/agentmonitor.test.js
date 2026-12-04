@@ -231,6 +231,15 @@ test('the page is available only when licensed, enabled and agentic', async () =
   expect(comp.assistantEnabled).toBe(false);
 });
 
+test('initAssistant shows the error banner while Onion AI is in fault', () => {
+  comp.$root.assistantStatus = 'fault';
+
+  comp.initAssistant(agenticParams());
+
+  expect(comp.$root.showError).toHaveBeenCalledWith(comp.i18n.assistantStatusFault);
+  comp.$root.assistantStatus = null;
+});
+
 test('initAssistant tolerates empty parameters and loads nothing', () => {
   comp.initAssistant(null);
 

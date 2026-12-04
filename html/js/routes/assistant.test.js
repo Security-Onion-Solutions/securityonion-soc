@@ -891,6 +891,15 @@ test('the automated agents pill is shown to automations/read holders on an agent
   expect(comp.showAutomatedAgentsPill()).toBe(false);
 });
 
+test('the automated agents pill announces an Onion AI fault', () => {
+  comp.automatedAgents = { running: 1, queued: 0 };
+  comp.$root.isAssistantUnhealthy = () => false;
+  expect(comp.automatedAgentsAriaLabel()).toBe(comp.i18n.agentMonitorAutomatedAgents + ' - 1 running · 0 queued');
+
+  comp.$root.isAssistantUnhealthy = () => true;
+  expect(comp.automatedAgentsAriaLabel()).toBe(comp.i18n.agentMonitorAutomatedAgents + ' - 1 running · 0 queued. ' + comp.i18n.assistantStatusFault);
+});
+
 test('the automated agents pill summarizes running and queued work', () => {
   comp.automatedAgents = { running: 4, queued: 1 };
   expect(comp.automatedAgentsSummary()).toBe('4 running · 1 queued');

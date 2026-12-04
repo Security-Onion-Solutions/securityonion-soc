@@ -349,6 +349,10 @@ Object.assign(assistantRouteForUtils.component.methods, (function() {
     showAutomatedAgentsPill() {
       return this.canSeeAutomatedAgents() && !!this.automatedAgents;
     },
+    automatedAgentsAriaLabel() {
+      const label = this.i18n.agentMonitorAutomatedAgents + ' - ' + this.automatedAgentsSummary();
+      return this.$root.isAssistantUnhealthy() ? label + '. ' + this.i18n.assistantStatusFault : label;
+    },
     // Fetched on open and after a reconnect; pushes keep it current in between.
     async loadAutomatedAgents() {
       if (!this.canSeeAutomatedAgents() || this.automatedAgentsLoading) return;

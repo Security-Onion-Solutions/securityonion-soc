@@ -200,6 +200,11 @@ html, body, * {
   text-decoration: none;
 }
 
+/* Inset, so the outline doesn't shift the pill's layout. */
+.so-stat-pill-fault {
+  box-shadow: inset 0 0 0 2px rgba(var(--v-theme-warning));
+}
+
 .so-stat-text {
   flex: 1;
   min-width: 0;

@@ -8,6 +8,7 @@ package onionconfig
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -22,6 +23,7 @@ import (
 type fakeStore struct {
 	auditHistory      map[string][]database.AuditEntry
 	dbSettings        []database.SettingRow
+	getAllSettingsErr error
 	getAuditErr       error
 	getAllAuditErr    error
 	getSettingErr     error
@@ -32,7 +34,7 @@ type fakeStore struct {
 }
 
 func (f *fakeStore) GetAllSettings(_ context.Context) ([]database.SettingRow, error) {
-	return f.dbSettings, nil
+	return f.dbSettings, f.getAllSettingsErr
 }
 
 func (f *fakeStore) GetSetting(_ context.Context, settingID, nodeID string) (*database.SettingRow, error) {
@@ -85,6 +87,50 @@ func (f *fakeStore) UpdateSettingWithAudit(_ context.Context, row database.Setti
 
 func (f *fakeStore) RecordAudit(_ context.Context, entry database.AuditEntry) error {
 	return f.recordAuditErr
+}
+
+func TestGetSettingsStrictReportsADatabaseFailure(t *testing.T) {
+	saltstackDir := SetupTestPillar()
+	defer Cleanup()
+
+	ready := make(chan struct{})
+	close(ready)
+	dbErr := errors.New("database unavailable")
+
+	oc := &OnionConfig{
+		server:       server.NewFakeAuthorizedServer(nil),
+		saltstackDir: saltstackDir,
+		store:        &fakeStore{getAllSettingsErr: dbErr},
+		ready:        ready,
+	}
+
+	settings, err := oc.GetSettings(context.Background(), true)
+	require.NoError(t, err, "the lenient read falls back to yaml")
+	assert.NotEmpty(t, settings)
+
+	_, err = oc.GetSettingsStrict(context.Background(), true)
+	assert.ErrorIs(t, err, dbErr)
+}
+
+func TestGetSettingsStrictRefusesBeforeLoading(t *testing.T) {
+	ready := make(chan struct{})
+	close(ready)
+
+	t.Run("not authorized", func(t *testing.T) {
+		oc := &OnionConfig{server: server.NewFakeUnauthorizedServer(), ready: ready}
+
+		_, err := oc.GetSettingsStrict(context.Background(), true)
+		assert.Error(t, err)
+	})
+
+	t.Run("not ready", func(t *testing.T) {
+		oc := &OnionConfig{server: server.NewFakeAuthorizedServer(nil), ready: make(chan struct{})}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := oc.GetSettingsStrict(ctx, true)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
 }
 
 func TestLoadAllSettings_AuditHistoryDuplicates(t *testing.T) {

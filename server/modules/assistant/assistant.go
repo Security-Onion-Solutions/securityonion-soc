@@ -198,7 +198,7 @@ var embeddedSystemPrompt []byte
 
 type AssistantCoordinator struct {
 	srv       *server.Server
-	isRunning bool
+	isRunning atomic.Bool
 
 	FunctionLibrary       map[string]Tool
 	SkillLibrary          map[string]model.Skill
@@ -259,6 +259,14 @@ type AssistantCoordinator struct {
 	// Serializes the read-modify-write of the agent/skill settings so concurrent
 	// saves merge instead of overwriting each other.
 	configWriteMu sync.Mutex
+
+	// Set when the startup migrations fail; every reload then disables heldSkills, which
+	// unmigrated data could grant. heldSkills is written once, before migrationFailed.
+	migrationFailed atomic.Bool
+	heldSkills      []string
+
+	// Set when Start returns early, before stored agents and skills could load.
+	startFailed atomic.Bool
 
 	systemPrompt         string
 	systemPromptAddendum string
@@ -898,12 +906,13 @@ func (ac *AssistantCoordinator) getPrompt() {
 }
 
 func (ac *AssistantCoordinator) Start() error {
-	ac.isRunning = true
+	ac.isRunning.Store(true)
 
 	if ac.srv != nil && ac.srv.DB != nil {
 		store, err := database.New(ac.srv.Context, ac.srv.DB)
 		if err != nil {
 			log.WithError(err).Error("assistant: database init failed")
+			ac.startFailed.Store(true)
 			return err
 		}
 		ac.store = store
@@ -920,6 +929,11 @@ func (ac *AssistantCoordinator) Start() error {
 	// A zero-value coordinator (used by some tests) has nothing to subscribe to.
 	if ac.srv == nil {
 		return nil
+	}
+
+	// Before the callbacks, so a migration's first write can't reload half-migrated data.
+	if ac.isAgentic && ac.srv.Configstore != nil {
+		ac.runMigrations(ac.srv.Context)
 	}
 
 	ac.registerConfigCallbacks()
@@ -1065,7 +1079,7 @@ func (ac *AssistantCoordinator) OnConfigSettingUpdated(ctx context.Context, sett
 }
 
 func (ac *AssistantCoordinator) Stop() error {
-	ac.isRunning = false
+	ac.isRunning.Store(false)
 
 	ac.applyScannerState(false)
 
@@ -1100,7 +1114,18 @@ func (ac *AssistantCoordinator) Stop() error {
 }
 
 func (ac *AssistantCoordinator) IsRunning() bool {
-	return ac.isRunning
+	return ac.isRunning.Load()
+}
+
+func (ac *AssistantCoordinator) Status() string {
+	switch {
+	case !ac.IsRunning():
+		return model.AssistantStatusUnknown
+	case ac.startFailed.Load(), ac.migrationFailed.Load():
+		return model.AssistantStatusFault
+	}
+
+	return model.AssistantStatusOk
 }
 
 // splitModelAdapter splits an "id@adapter" selector; hasAdapter reports

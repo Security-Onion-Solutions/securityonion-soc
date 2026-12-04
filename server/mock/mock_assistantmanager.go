@@ -528,6 +528,20 @@ func (mr *MockAssistantManagerMockRecorder) SendStream(ctx, aiModel, messages an
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendStream", reflect.TypeOf((*MockAssistantManager)(nil).SendStream), varargs...)
 }
 
+// Status mocks base method.
+func (m *MockAssistantManager) Status() string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Status")
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// Status indicates an expected call of Status.
+func (mr *MockAssistantManagerMockRecorder) Status() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Status", reflect.TypeOf((*MockAssistantManager)(nil).Status))
+}
+
 // StopAutomationRun mocks base method.
 func (m *MockAssistantManager) StopAutomationRun(ctx context.Context, id, runId string, disable bool) error {
 	m.ctrl.T.Helper()

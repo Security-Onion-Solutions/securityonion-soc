@@ -18,6 +18,8 @@ const LICENSE_STATUS_INVALID = "invalid";
 const LICENSE_STATUS_PENDING = "pending";
 const LICENSE_STATUS_UNPROVISIONED = "unprovisioned";
 
+const ASSISTANT_STATUS_FAULT = "fault";
+
 const SECURITYONION_PRO = "Security Onion Pro";
 
 const LICENSE_EXPIRES_SOON_DAYS = 45;
@@ -294,6 +296,7 @@ $(document).ready(function () {
           casesEnabled: false,
           detectionsEnabled: false,
           notificationsStarted: false,
+          assistantStatus: null,
           showNotificationOptions: false,
           alarmStates: [],
           alarmStatesLoaded: false,
@@ -716,6 +719,9 @@ $(document).ready(function () {
                     this.username = this.user.email;
                   }
                   this.notificationsStarted = !!response.data.notificationsStarted;
+                  this.assistantStatus = response.data.assistantStatus;
+                  this.setFavicon();
+                  this.updateTitle();
                   if (!this.alarmStatesLoaded) {
                     this.loadAlarmStates();
                   }
@@ -2156,6 +2162,14 @@ $(document).ready(function () {
           }
           return false;
         },
+        isAssistantUnhealthy() {
+          return this.assistantStatus === ASSISTANT_STATUS_FAULT;
+        },
+        showAssistantFault() {
+          if (this.isAssistantUnhealthy()) {
+            this.showError(this.i18n.assistantStatusFault);
+          }
+        },
         isUnhealthy() {
           for (gridId in this.statusByGridId) {
             if (this.isGridUnhealthy(gridId)) {
@@ -2183,7 +2197,7 @@ $(document).ready(function () {
           return this.isNewGridAlert(gridId) || this.isGridUnhealthy(gridId) || this.isGridDetectionsUnhealthy(gridId);
         },
         isAttentionNeeded() {
-          return this.isNewAlert() || this.isUnhealthy() || this.isDetectionsUnhealthy() || !this.connected || this.reconnecting;
+          return this.isNewAlert() || this.isUnhealthy() || this.isDetectionsUnhealthy() || this.isAssistantUnhealthy() || !this.connected || this.reconnecting;
         },
         isMaximized() {
           return this.maximizedTarget != null;

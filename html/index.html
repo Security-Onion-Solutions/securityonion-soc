@@ -432,8 +432,12 @@
                   <v-icon>fa-microchip</v-icon>
                 </router-link>
               </template>
+              <template #append v-if="isAssistantUnhealthy()">
+                <v-icon color="warning" :title="i18n.assistantStatusFault" data-aid="nav_assistant_fault">fa-exclamation</v-icon>
+              </template>
               <router-link to="/assistant" class="text-decoration-none d-block">
                 <v-list-item-title v-text="i18n.chat"></v-list-item-title>
+                <span v-if="isAssistantUnhealthy()" class="d-sr-only">{{ i18n.assistantStatusFault }}</span>
               </router-link>
             </v-list-item>
             <v-list-item data-aid="nav_alerts">

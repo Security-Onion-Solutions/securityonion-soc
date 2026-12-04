@@ -426,6 +426,7 @@ test('loadServerSettings', async () => {
     elasticVersion: 'myElasticVersion',
     timezones: ['UTC'],
     userId: 'myUserId',
+    assistantStatus: 'fault',
     permissions: ['cases/read', 'config/write'],
   };
 
@@ -436,6 +437,7 @@ test('loadServerSettings', async () => {
   };
 
   expect(app.casesEnabled).toBe(false);
+  const faviconSpy = jest.spyOn(app, 'setFavicon');
   expect(app.detectionsEnabled).toBe(false);
   const getElementByIdMock = global.document.getElementById = jest.fn().mockReturnValueOnce(true);
   resetPapi();
@@ -460,6 +462,9 @@ test('loadServerSettings', async () => {
   expect(app.detectionsEnabled).toBe(true);
   expect(app.papi.defaults.headers.common['X-Srv-Token']).toBe('xyz');
   expect(app.gridInfo['']).toBe(fakeInfo);
+  expect(app.assistantStatus).toBe('fault');
+  expect(faviconSpy).toHaveBeenCalled();
+  faviconSpy.mockRestore();
   expect(permittedInCallback).toBe(true);
 
   global.document.getElementById = jest.fn().mockReturnValueOnce(true);
@@ -470,6 +475,7 @@ test('loadServerSettings', async () => {
   expect(app.userHasPerm('config/write')).toBe(false);
   expect(app.userHasPerm('config/read')).toBe(true);
   app.permissions = [];
+  app.assistantStatus = null;
 });
 
 test('a failed background info refresh keeps the permission list', async () => {
@@ -1023,6 +1029,19 @@ test('isDetectionEngineStatusUnhealthy', () => {
   expect(app.isDetectionEngineStatusUnhealthy('unknown')).toBe(false);
 });
 
+test('showAssistantFault shows the error banner only during a fault', () => {
+  const showErrorMock = mockShowError();
+
+  app.assistantStatus = 'ok';
+  app.showAssistantFault();
+  expect(showErrorMock).not.toHaveBeenCalled();
+
+  app.assistantStatus = 'fault';
+  app.showAssistantFault();
+  expect(showErrorMock).toHaveBeenCalledWith(app.i18n.assistantStatusFault);
+  app.assistantStatus = null;
+});
+
 test('isAttentionNeeded', () => {
   app.connected = true;
   app.statusByGridId = {};
@@ -1073,6 +1092,15 @@ test('isAttentionNeeded', () => {
   app.statusByGridId[''].detections.elastalert.syncFailure = true;
   expect(app.isAttentionNeeded()).toBe(true);
   app.statusByGridId[''].detections.elastalert.syncFailure = false;
+
+  // Attention when Onion AI reports a fault
+  app.assistantStatus = 'fault';
+  expect(app.isAssistantUnhealthy()).toBe(true);
+  expect(app.isAttentionNeeded()).toBe(true);
+  app.assistantStatus = 'unknown';
+  expect(app.isAssistantUnhealthy()).toBe(false);
+  expect(app.isAttentionNeeded()).toBe(false);
+  app.assistantStatus = null;
 
   // Attention when active alarm exists
   app.statusByGridId['subgrid1'] = {

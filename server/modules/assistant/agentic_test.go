@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -20,11 +21,13 @@ import (
 	"github.com/apex/log/handlers/memory"
 
 	"github.com/security-onion-solutions/securityonion-soc/config"
+	mockdb "github.com/security-onion-solutions/securityonion-soc/db/mock"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -298,11 +301,11 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 	assert.Empty(t, ac.agents["DetectionEngineer"].CanDelegateTo)
 	assert.Equal(t, []string{"DetectionEngineer"}, ac.agents["AlertTriage"].CanDelegateTo)
 
-	// Skill wiring is a permission boundary: Tuning (the write skill) is
+	// Skill wiring is a permission boundary: ManageDetections (the write skill) is
 	// Engineer-only, and the Orchestrator holds no skills.
 	assert.ElementsMatch(t, []string{"Hunt", "Playbooks", "Respond", "Notify"}, ac.agents["Investigator"].AllowedSkills)
 	assert.Contains(t, ac.agents["Investigator"].Description, "Sends or reads notifications when the analyst asks; objectives must relay that request verbatim.")
-	assert.ElementsMatch(t, []string{"Detections", "Tuning", "Hunt"}, ac.agents["DetectionEngineer"].AllowedSkills)
+	assert.ElementsMatch(t, []string{"Detections", "ManageDetections", "Hunt"}, ac.agents["DetectionEngineer"].AllowedSkills)
 	// Triage runs unattended, so it cannot respond to alerts; it records its assessment through
 	// Assess and sends its own notification through Notify.
 	assert.ElementsMatch(t, []string{"Hunt", "Playbooks", "Assess", "Notify"}, ac.agents["AlertTriage"].AllowedSkills)
@@ -324,12 +327,22 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 		}
 	}
 
-	assert.Equal(t, []string{"list_schedules", "create_schedule"}, ac.SkillLibrary["Schedule"].Tools)
-	assert.True(t, ac.SkillLibrary["Schedule"].IsSystem)
-	assert.True(t, ac.SkillLibrary["Schedule"].Enabled)
-	assert.Contains(t, ac.builtinSkills, "Schedule")
-	for name, agent := range ac.agents {
-		assert.NotContains(t, agent.AllowedSkills, "Schedule", name)
+	assert.Equal(t, []string{"query_detections"}, ac.SkillLibrary["Detections"].Tools)
+	assert.ElementsMatch(t, []string{"add_overrides", "create_detection", "toggle_detections", "update_detection_content", "update_overrides"}, ac.SkillLibrary["ManageDetections"].Tools)
+	assert.Equal(t, []string{"query_reports"}, ac.SkillLibrary["Reports"].Tools)
+	assert.Equal(t, []string{"update_custom_report"}, ac.SkillLibrary["ManageReports"].Tools)
+	assert.Equal(t, []string{"list_schedules"}, ac.SkillLibrary["Schedules"].Tools)
+	assert.Equal(t, []string{"create_schedule"}, ac.SkillLibrary["ManageSchedules"].Tools)
+	assert.NotContains(t, ac.SkillLibrary, "Tuning")
+	assert.NotContains(t, ac.SkillLibrary, "Schedule")
+
+	for _, skill := range []string{"Reports", "ManageReports", "Schedules", "ManageSchedules"} {
+		assert.True(t, ac.SkillLibrary[skill].IsSystem, skill)
+		assert.True(t, ac.SkillLibrary[skill].Enabled, skill)
+		assert.Contains(t, ac.builtinSkills, skill)
+		for name, agent := range ac.agents {
+			assert.NotContains(t, agent.AllowedSkills, skill, name)
+		}
 	}
 
 	// Older stored overrides get the built-in tools and skills back on load.
@@ -828,6 +841,34 @@ func TestApplyBuiltinSkillDefaults(t *testing.T) {
 	})
 }
 
+// Prompt keys are the aigateway file basenames, so a typo silently ships a skill without guidance.
+func TestSetupAgenticSkillPromptKeys(t *testing.T) {
+	expected := map[string]string{
+		"Hunt":             "prompt_skill_hunt",
+		"Playbooks":        "prompt_skill_playbooks",
+		"Respond":          "prompt_skill_respond",
+		"Detections":       "prompt_skill_detections",
+		"ManageDetections": "prompt_skill_manage_detections",
+		"Reports":          "prompt_skill_reports",
+		"Notify":           "prompt_skill_notify",
+		"Schedules":        "prompt_skill_schedules",
+		"ManageSchedules":  "prompt_skill_manage_schedules",
+	}
+	prompts := map[string]string{}
+	for _, key := range expected {
+		prompts[key] = "guidance for " + key
+	}
+
+	ac := &AssistantCoordinator{}
+	ac.setupAgentic(prompts)
+
+	for skill, key := range expected {
+		assert.Equal(t, "guidance for "+key, ac.SkillLibrary[skill].AdditionalPrompt, skill)
+	}
+	assert.Empty(t, ac.SkillLibrary["ManageReports"].AdditionalPrompt)
+	assert.Empty(t, ac.SkillLibrary["Assess"].AdditionalPrompt)
+}
+
 func TestBroadcastPayloadIsTheWholeAssistantBlock(t *testing.T) {
 	ac, _ := builtinMergeCoordinator()
 	params := &ac.srv.Config.ClientParams.AssistantParams
@@ -928,6 +969,11 @@ func (f *fakeConfigstore) UpdateSetting(ctx context.Context, setting *model.Sett
 	}
 	f.written = append(f.written, setting.Value)
 	f.value = setting.Value
+	for _, s := range f.settings {
+		if s.Id == setting.Id {
+			s.Value = setting.Value
+		}
+	}
 	return nil
 }
 
@@ -1069,6 +1115,176 @@ func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
 
 	assert.Equal(t, []string{}, ac.agents["Triage"].CanDelegateTo)
 	assert.Equal(t, []string{}, ac.agents["Scout"].CanDelegateTo)
+}
+
+func manageReportsCoordinator(skills string, scoutSkills string) (*AssistantCoordinator, *fakeConfigstore) {
+	ac, store := configWriteCoordinator("")
+	ac.builtinSkills["ManageReports"] = model.Skill{Name: "ManageReports", Tools: []string{"update_custom_report"}, IsSystem: true, Enabled: true}
+	store.settings = []*model.Setting{
+		{Id: ConfigSettingSkills, Value: skills},
+		{Id: ConfigSettingAgents, Value: `{"name":"Scout","enabled":false,"allowedSkills":` + scoutSkills + `}`},
+	}
+
+	return ac, store
+}
+
+func storedScoutSkills(t *testing.T, store *fakeConfigstore) []string {
+	var agent model.StoredAgent
+	require.NoError(t, json.Unmarshal([]byte(store.settings[1].Value), &agent))
+	return agent.AllowedSkills
+}
+
+func TestGrantAfterMigrationSurvivesReload(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.runMigrations(context.Background())
+	assert.False(t, ac.migrationFailed.Load())
+	assert.Empty(t, storedScoutSkills(t, store))
+
+	require.NoError(t, ac.SaveAgent(context.Background(), "Scout", &model.StoredAgent{Name: "Scout", Enabled: enabledPtr(false), AllowedSkills: []string{"ManageReports"}, CanDelegateTo: []string{}}))
+	ac.reloadAgentConfiguration(context.Background())
+
+	assert.Equal(t, []string{"ManageReports"}, storedScoutSkills(t, store))
+	assert.Equal(t, []string{"ManageReports"}, ac.agents["Scout"].AllowedSkills)
+}
+
+func TestFailedMigrationHoldsNewBuiltinSkills(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}
+{"name":"ManageReports","tools":["query_reports"]}`, `["Tuning","ManageReports"]`)
+	ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: []string{"add_overrides"}, IsSystem: true, Enabled: true}
+	store.err = errors.New("unavailable")
+
+	ac.runMigrations(context.Background())
+	ac.reloadAgentConfiguration(context.Background())
+
+	assert.True(t, ac.migrationFailed.Load())
+	assert.False(t, ac.SkillLibrary["ManageDetections"].Enabled)
+	assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
+	assert.True(t, ac.SkillLibrary["Hunt"].Enabled)
+}
+
+type strictFailingConfigstore struct{ *fakeConfigstore }
+
+func (s strictFailingConfigstore) GetSettingsStrict(ctx context.Context, advanced bool) ([]*model.Setting, error) {
+	return nil, errors.New("database unavailable")
+}
+
+func TestStrictReadFailureBlocksWritesAndFailsTheMigration(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}`, `["Tuning"]`)
+	ac.srv.Configstore = strictFailingConfigstore{store}
+
+	assert.Error(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine"}))
+	ac.runMigrations(context.Background())
+
+	assert.Empty(t, store.written)
+	assert.True(t, ac.migrationFailed.Load())
+}
+
+func TestAPanickingMigrationFails(t *testing.T) {
+	ac := &AssistantCoordinator{}
+
+	ac.runMigrations(context.Background())
+
+	assert.True(t, ac.migrationFailed.Load())
+	assert.Contains(t, ac.heldSkills, "ManageDetections")
+}
+
+func TestStatus(t *testing.T) {
+	ac := &AssistantCoordinator{}
+	assert.Equal(t, model.AssistantStatusUnknown, ac.Status())
+
+	ac.isRunning.Store(true)
+	assert.Equal(t, model.AssistantStatusOk, ac.Status())
+
+	ac.migrationFailed.Store(true)
+	assert.Equal(t, model.AssistantStatusFault, ac.Status())
+}
+
+func TestStartReportsAFaultWhenTheDatabaseFails(t *testing.T) {
+	mDB := &mockdb.MockDB{}
+	mDB.On("Migrate", mock.Anything, mock.Anything, mock.Anything).Return(errors.New("unreachable"))
+	ac, _ := configWriteCoordinator("")
+	ac.srv.DB = mDB
+
+	assert.Error(t, ac.Start())
+	assert.Equal(t, model.AssistantStatusFault, ac.Status())
+}
+
+func TestFailedMigrationHoldsSkillsBeforeAnyReload(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.SkillLibrary = map[string]model.Skill{"ManageReports": ac.builtinSkills["ManageReports"]}
+	store.err = errors.New("unavailable")
+
+	ac.runMigrations(context.Background())
+
+	assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
+}
+
+func TestStartMigratesBeforeTheFirstReload(t *testing.T) {
+	tests := map[string]struct {
+		agentic    bool
+		wantSkills string
+		wantScout  []string
+	}{
+		"agentic":     {agentic: true, wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","isSystem":true}`, wantScout: []string{"ManageDetections"}},
+		"not agentic": {wantSkills: `{"name":"Tuning","enabled":false}`, wantScout: []string{"Tuning"}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}`, `["Tuning"]`)
+			ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: []string{"add_overrides"}, IsSystem: true, Enabled: true}
+			ac.memory = memorySettingsFixture()
+			ac.isAgentic = tc.agentic
+
+			require.NoError(t, ac.Start())
+			t.Cleanup(func() { _ = ac.Stop() })
+
+			assert.Equal(t, tc.wantSkills, store.settings[0].Value)
+			assert.Equal(t, tc.wantScout, storedScoutSkills(t, store))
+			if tc.agentic {
+				assert.False(t, ac.SkillLibrary["ManageDetections"].Enabled)
+			}
+		})
+	}
+}
+
+func TestSaveSkillRefusesHeldSkillsAfterAFailedMigration(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.heldSkills = []string{"ManageReports"}
+	ac.migrationFailed.Store(true)
+
+	err := ac.SaveSkill(context.Background(), "ManageReports", &model.StoredSkill{Name: "ManageReports", Enabled: enabledPtr(false)})
+
+	assert.ErrorIs(t, err, ErrSkillMigrationPending)
+	assert.Empty(t, store.written)
+	require.NoError(t, ac.SaveSkill(context.Background(), "Hunt", &model.StoredSkill{Name: "Hunt", Enabled: enabledPtr(false)}))
+}
+
+func TestSaveSkillFlagsBuiltins(t *testing.T) {
+	t.Run("a disabled built-in saved with tools stays disabled", func(t *testing.T) {
+		ac, store := manageReportsCoordinator("", `[]`)
+
+		require.NoError(t, ac.SaveSkill(context.Background(), "ManageReports", &model.StoredSkill{Name: "ManageReports", Enabled: enabledPtr(false), Tools: []string{"update_custom_report"}}))
+		assert.Equal(t, `{"name":"ManageReports","enabled":false,"tools":null,"persona":"","isSystem":true}`, store.written[0])
+
+		ac.reloadAgentConfiguration(context.Background())
+		assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
+	})
+
+	t.Run("a custom skill is never flagged", func(t *testing.T) {
+		ac, store := manageReportsCoordinator("", `[]`)
+
+		require.NoError(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine", Tools: []string{"query_reports"}, IsSystem: true}))
+		assert.NotContains(t, store.written[0], `"isSystem"`)
+	})
+}
+
+func TestSaveSkillReservesTuning(t *testing.T) {
+	ac, store := configWriteCoordinator(`{"name":"Tuning","enabled":false}`)
+
+	assert.ErrorIs(t, ac.SaveSkill(context.Background(), "Tuning", &model.StoredSkill{Name: "Tuning", Tools: []string{"query_detections"}}), ErrNameConflict)
+	assert.ErrorIs(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Tuning"}), ErrNameConflict)
+	assert.Empty(t, store.written)
 }
 
 func TestSaveAgentRequiresName(t *testing.T) {

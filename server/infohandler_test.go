@@ -265,6 +265,37 @@ func TestInfoHandler_getInfo_NotificationLicense(t *testing.T) {
 	assert.False(t, resp3.NotificationsStarted)
 }
 
+func TestInfoHandler_getInfo_AssistantStatus(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	mockAssistant := servermock.NewMockAssistantManager(ctrl)
+	srv := &Server{
+		Host:   web.NewHost("127.0.0.1:0", "", 1000, "1.0", []byte("12345678901234567890123456789012")),
+		Config: &config.ServerConfig{},
+	}
+	h := &InfoHandler{server: srv}
+
+	getStatus := func() string {
+		ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "socl_client")
+		ctx = context.WithValue(ctx, web.ContextKeyRequestCSRFExempt, true)
+		ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
+		w := httptest.NewRecorder()
+		h.getInfo(w, httptest.NewRequest("GET", "/api/info", nil).WithContext(ctx))
+		require.Equal(t, http.StatusOK, w.Code)
+
+		var info model.Info
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &info))
+		return info.AssistantStatus
+	}
+
+	assert.Equal(t, model.AssistantStatusUnknown, getStatus(), "no assistant module")
+
+	srv.AssistantManager = mockAssistant
+	mockAssistant.EXPECT().Status().Return(model.AssistantStatusFault)
+	assert.Equal(t, model.AssistantStatusFault, getStatus())
+}
+
 func TestGetRequestorPermissions(tester *testing.T) {
 	requestorPermissions := []string{"cases/read", "events/read"}
 

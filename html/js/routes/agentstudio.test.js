@@ -128,6 +128,15 @@ test('initAssistant enables the page and loads data when enabled, licensed, and 
   expect(comp.agents.map(a => a.name)).toEqual(['Coordinator', 'Hunter']);
 });
 
+test('initAssistant shows the error banner while Onion AI is in fault', () => {
+  comp.$root.assistantStatus = 'fault';
+
+  comp.initAssistant(agenticParams());
+
+  expect(comp.$root.showError).toHaveBeenCalledWith(comp.i18n.assistantStatusFault);
+  comp.$root.assistantStatus = null;
+});
+
 test('initAssistant is disabled when the assistant is not enabled', () => {
   const params = agenticParams();
   params.enabled = false;
@@ -491,6 +500,17 @@ test('a failed save leaves the row expanded and its draft intact', async () => {
   expect(comp.agentDrafts['Hunter'].description).toBe('Hunts harder');
   // The table still shows the committed value.
   expect(comp.agents[1].description).toBe('Hunts');
+});
+
+test('a name conflict from the server shows the duplicate name message', async () => {
+  comp.initAssistant(agenticParams());
+  mockPapi('put', null, Object.assign(new Error('conflict'), { response: { status: 409 } }));
+
+  comp.expandedAgents = ['Hunter'];
+  comp.agentDrafts['Hunter'] = Object.assign({}, comp.agents[1]);
+  await comp.saveAgent(comp.agents[1]);
+
+  expect(comp.$root.showError).toHaveBeenCalledWith(comp.i18n.agentStudioDuplicateName);
 });
 
 test('toggling enabled sends just that row', async () => {

@@ -280,6 +280,7 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
         this.applyRouteQuery();
       }
       this.$root.stopLoading();
+      this.$root.showAssistantFault();
     },
     // ?tab=automations&automation=<id> deep-links an automation's editor (used by Agent Monitor).
     applyRouteQuery() {
@@ -592,7 +593,7 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
         await this.$root.papi.put(`assistant/${kind}/${encodeURIComponent(name)}`, payload);
         ok = true;
       } catch (error) {
-        this.$root.showError(error);
+        this.$root.showError(error.response?.status === 409 ? this.i18n.agentStudioDuplicateName : error);
       } finally {
         this.$root.stopLoading();
       }

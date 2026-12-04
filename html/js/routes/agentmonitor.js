@@ -230,6 +230,7 @@ routes.push({ path: '/agentmonitor/:itemId?/:sessionId?', name: 'agentmonitor', 
         this.startTick();
       }
       this.$root.stopLoading();
+      this.$root.showAssistantFault();
     },
     applyRoute() {
       const route = this.$route || {};
