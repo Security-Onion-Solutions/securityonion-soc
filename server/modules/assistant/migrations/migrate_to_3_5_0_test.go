@@ -143,6 +143,7 @@ func TestMigrateTo350(t *testing.T) {
 			for _, e := range h.Entries {
 				if e.Level == log.ErrorLevel {
 					logged = append(logged, e.Fields.Get("skillName"))
+					assert.Equal(t, []string{"Scout"}, e.Fields.Get("agentNames"))
 				}
 			}
 			assert.Equal(t, tc.wantLogged, logged)
@@ -161,17 +162,14 @@ func TestMigrateTo350WritesNothingWhenAReadFails(t *testing.T) {
 			skills := []model.StoredSkill{{Name: "ManageReports", Tools: []string{"query_reports"}}}
 			settings := &fakeSettings{skills: skills, agents: scoutGranted("ManageReports")}
 			fail(settings)
-			h := memory.New()
-			ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
 
-			Run(ctx, settings)
+			err := Run(context.Background(), settings)
 
+			assert.ErrorIs(t, err, errUnavailable)
+			assert.ErrorContains(t, err, "3.5.0")
 			assert.Zero(t, settings.writes)
 			assert.Equal(t, skills, settings.skills)
 			assert.Equal(t, []string{"ManageReports"}, settings.agents[0].AllowedSkills)
-			if assert.Len(t, h.Entries, 1) {
-				assert.Equal(t, "3.5.0", h.Entries[0].Fields.Get("migrationVersion"))
-			}
 		})
 	}
 }
@@ -186,8 +184,7 @@ func TestRunHaltsAtFirstFailure(t *testing.T) {
 		{"2.0.0", func(context.Context, Settings) error { ran = append(ran, "2.0.0"); return nil }},
 	}
 
-	Run(context.Background(), &fakeSettings{})
-
+	assert.ErrorIs(t, Run(context.Background(), &fakeSettings{}), errUnavailable)
 	assert.Equal(t, []string{"1.0.0"}, ran)
 }
 

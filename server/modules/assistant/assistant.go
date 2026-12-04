@@ -32,7 +32,6 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/database"
-	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/migrations"
 	modcontext "github.com/security-onion-solutions/securityonion-soc/server/modules/context"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/detections"
 	"github.com/security-onion-solutions/securityonion-soc/web"
@@ -258,6 +257,9 @@ type AssistantCoordinator struct {
 	// Serializes the read-modify-write of the agent/skill settings so concurrent
 	// saves merge instead of overwriting each other.
 	configWriteMu sync.Mutex
+
+	// Set when the startup migration fails; every reload then disables migrations.SkillsAddedIn350.
+	migrationFailed atomic.Bool
 
 	systemPrompt         string
 	systemPromptAddendum string
@@ -921,14 +923,16 @@ func (ac *AssistantCoordinator) Start() error {
 		return nil
 	}
 
+	// Before the callbacks, so a migration's first write can't reload half-migrated data.
+	if ac.isAgentic && ac.srv.Configstore != nil {
+		ac.runMigrations(ac.srv.Context)
+	}
+
 	ac.registerConfigCallbacks()
 
 	ac.sweepOrphanedAutomationWork(ac.srv.Context)
 
 	if ac.isAgentic {
-		if ac.srv.Configstore != nil {
-			migrations.Run(ac.srv.Context, storedSettings{ac})
-		}
 		ac.reloadAgentConfiguration(ac.srv.Context)
 	}
 

@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -23,7 +24,6 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
-	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/migrations"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1134,7 +1134,8 @@ func storedScoutSkills(t *testing.T, store *fakeConfigstore) []string {
 
 func TestGrantAfterMigrationSurvivesReload(t *testing.T) {
 	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
-	migrations.Run(context.Background(), storedSettings{ac})
+	ac.runMigrations(context.Background())
+	assert.False(t, ac.migrationFailed.Load())
 	assert.Empty(t, storedScoutSkills(t, store))
 
 	require.NoError(t, ac.SaveAgent(context.Background(), "Scout", &model.StoredAgent{Name: "Scout", Enabled: enabledPtr(false), AllowedSkills: []string{"ManageReports"}, CanDelegateTo: []string{}}))
@@ -1142,6 +1143,21 @@ func TestGrantAfterMigrationSurvivesReload(t *testing.T) {
 
 	assert.Equal(t, []string{"ManageReports"}, storedScoutSkills(t, store))
 	assert.Equal(t, []string{"ManageReports"}, ac.agents["Scout"].AllowedSkills)
+}
+
+func TestFailedMigrationHoldsNewBuiltinSkills(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}
+{"name":"ManageReports","tools":["query_reports"]}`, `["Tuning","ManageReports"]`)
+	ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: []string{"add_overrides"}, IsSystem: true, Enabled: true}
+	store.err = errors.New("unavailable")
+
+	ac.runMigrations(context.Background())
+	ac.reloadAgentConfiguration(context.Background())
+
+	assert.True(t, ac.migrationFailed.Load())
+	assert.False(t, ac.SkillLibrary["ManageDetections"].Enabled)
+	assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
+	assert.True(t, ac.SkillLibrary["Hunt"].Enabled)
 }
 
 func TestSaveSkillFlagsBuiltins(t *testing.T) {

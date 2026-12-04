@@ -7,8 +7,7 @@ package migrations
 
 import (
 	"context"
-
-	"github.com/apex/log"
+	"fmt"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
 )
@@ -34,11 +33,12 @@ var releases = []release{
 
 // Run halts at the first failure, so no migration runs on data an earlier one hasn't finished.
 // It runs at every start, so each migration must write nothing once its data is migrated.
-func Run(ctx context.Context, settings Settings) {
+func Run(ctx context.Context, settings Settings) error {
 	for _, r := range releases {
 		if err := r.migrate(ctx, settings); err != nil {
-			log.FromContext(ctx).WithError(err).WithField("migrationVersion", r.version).Error("unable to apply assistant migration, halting migrations; retrying at the next start")
-			return
+			return fmt.Errorf("migrating to %s: %w", r.version, err)
 		}
 	}
+
+	return nil
 }

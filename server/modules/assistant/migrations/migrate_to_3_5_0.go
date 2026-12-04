@@ -20,11 +20,12 @@ const LegacyTuningSkill = "Tuning"
 
 const manageDetectionsSkill = "ManageDetections"
 
-// Built-in in 3.5 only, so a stored entry without the system flag is a 3.4 custom skill.
-var skillsAddedIn350 = []string{manageDetectionsSkill, "ManageReports", "Schedules", "ManageSchedules"}
+// SkillsAddedIn350 are built-in in 3.5 only, so a stored entry without the system flag is a
+// 3.4 custom skill. Until migrateTo350 succeeds, unmigrated data could grant them.
+var SkillsAddedIn350 = []string{manageDetectionsSkill, "ManageReports", "Schedules", "ManageSchedules"}
 
 func isShadowedCustomSkill(s model.StoredSkill) bool {
-	return !s.System && slices.Contains(skillsAddedIn350, s.Name)
+	return !s.System && slices.Contains(SkillsAddedIn350, s.Name)
 }
 
 // migrateTo350 rewrites the 3.4 skills that 3.5 renamed or made built-in. Agents are
@@ -41,8 +42,14 @@ func migrateTo350(ctx context.Context, settings Settings) error {
 
 	shadowed := slices.DeleteFunc(slices.Clone(skills), func(s model.StoredSkill) bool { return !isShadowedCustomSkill(s) })
 	shadowedNames := []string{}
+	holders := map[string][]string{}
 	for _, s := range shadowed {
 		shadowedNames = append(shadowedNames, s.Name)
+		for _, a := range agents {
+			if slices.Contains(a.AllowedSkills, s.Name) {
+				holders[s.Name] = append(holders[s.Name], a.Name)
+			}
+		}
 	}
 	stale := append([]string{LegacyTuningSkill}, shadowedNames...)
 
@@ -70,8 +77,11 @@ func migrateTo350(ctx context.Context, settings Settings) error {
 
 	for _, s := range shadowed {
 		log.FromContext(ctx).WithFields(log.Fields{
-			"skillName": s.Name,
-			"tools":     s.Tools,
+			"skillName":  s.Name,
+			"tools":      s.Tools,
+			"persona":    s.Persona,
+			"enabled":    s.Enabled == nil || *s.Enabled,
+			"agentNames": holders[s.Name],
 		}).Error("deleted a custom skill saved before 3.5 under what is now a built-in skill name, and removed it from agents; recreate it under another name")
 	}
 

@@ -85,6 +85,15 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 		ac.SkillLibrary = newSkills
 	}
 
+	if ac.migrationFailed.Load() {
+		for _, name := range migrations.SkillsAddedIn350 {
+			if skill, ok := ac.SkillLibrary[name]; ok {
+				skill.Enabled = false
+				ac.SkillLibrary[name] = skill
+			}
+		}
+	}
+
 	if newAgents != nil {
 		ac.applyBuiltinDefaults(newAgents)
 		ac.restoreMissingBuiltins(newAgents, newMapping)
@@ -885,6 +894,14 @@ func (ac *AssistantCoordinator) updateStoredSkills(ctx context.Context, mutate f
 	}
 
 	return ac.writeStoredSetting(ctx, ConfigSettingSkills, len(updated), func(i int) any { return updated[i] })
+}
+
+// runMigrations fails closed: unmigrated data could otherwise grant the new built-in skills.
+func (ac *AssistantCoordinator) runMigrations(ctx context.Context) {
+	if err := migrations.Run(ctx, storedSettings{ac}); err != nil {
+		log.FromContext(ctx).WithError(err).WithField("skillNames", migrations.SkillsAddedIn350).Error("unable to migrate assistant configuration; these skills stay disabled until a restart migrates it")
+		ac.migrationFailed.Store(true)
+	}
 }
 
 // storedSettings gives the migrations package the coordinator's locked config reads and writes.
