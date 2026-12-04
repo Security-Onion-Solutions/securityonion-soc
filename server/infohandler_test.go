@@ -294,6 +294,8 @@ func TestInfoHandler_getInfo_AssistantStatus(t *testing.T) {
 	srv.AssistantManager = mockAssistant
 	mockAssistant.EXPECT().Status().Return(model.AssistantStatusFault)
 	assert.Equal(t, model.AssistantStatusFault, getStatus())
+}
+
 func TestGetRequestorPermissions(tester *testing.T) {
 	requestorPermissions := []string{"cases/read", "events/read"}
 
