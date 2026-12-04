@@ -112,6 +112,27 @@ func TestGetSettingsStrictReportsADatabaseFailure(t *testing.T) {
 	assert.ErrorIs(t, err, dbErr)
 }
 
+func TestGetSettingsStrictRefusesBeforeLoading(t *testing.T) {
+	ready := make(chan struct{})
+	close(ready)
+
+	t.Run("not authorized", func(t *testing.T) {
+		oc := &OnionConfig{server: server.NewFakeUnauthorizedServer(), ready: ready}
+
+		_, err := oc.GetSettingsStrict(context.Background(), true)
+		assert.Error(t, err)
+	})
+
+	t.Run("not ready", func(t *testing.T) {
+		oc := &OnionConfig{server: server.NewFakeAuthorizedServer(nil), ready: make(chan struct{})}
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		_, err := oc.GetSettingsStrict(ctx, true)
+		assert.ErrorIs(t, err, context.Canceled)
+	})
+}
+
 func TestLoadAllSettings_AuditHistoryDuplicates(t *testing.T) {
 	saltstackDir := SetupTestPillar()
 	defer Cleanup()

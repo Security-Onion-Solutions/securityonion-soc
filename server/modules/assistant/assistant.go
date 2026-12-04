@@ -196,7 +196,7 @@ var embeddedSystemPrompt []byte
 
 type AssistantCoordinator struct {
 	srv       *server.Server
-	isRunning bool
+	isRunning atomic.Bool
 
 	FunctionLibrary       map[string]Tool
 	SkillLibrary          map[string]model.Skill
@@ -901,7 +901,7 @@ func (ac *AssistantCoordinator) getPrompt() {
 }
 
 func (ac *AssistantCoordinator) Start() error {
-	ac.isRunning = true
+	ac.isRunning.Store(true)
 
 	if ac.srv != nil && ac.srv.DB != nil {
 		store, err := database.New(ac.srv.Context, ac.srv.DB)
@@ -1073,7 +1073,7 @@ func (ac *AssistantCoordinator) OnConfigSettingUpdated(ctx context.Context, sett
 }
 
 func (ac *AssistantCoordinator) Stop() error {
-	ac.isRunning = false
+	ac.isRunning.Store(false)
 
 	ac.applyScannerState(false)
 
@@ -1108,7 +1108,7 @@ func (ac *AssistantCoordinator) Stop() error {
 }
 
 func (ac *AssistantCoordinator) IsRunning() bool {
-	return ac.isRunning
+	return ac.isRunning.Load()
 }
 
 func (ac *AssistantCoordinator) Status() string {

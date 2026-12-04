@@ -425,10 +425,12 @@ test('loadServerSettings', async () => {
     },
     elasticVersion: 'myElasticVersion',
     timezones: ['UTC'],
-    userId: 'myUserId'
+    userId: 'myUserId',
+    assistantStatus: 'fault',
   };
 
   expect(app.casesEnabled).toBe(false);
+  const faviconSpy = jest.spyOn(app, 'setFavicon');
   expect(app.detectionsEnabled).toBe(false);
   const getElementByIdMock = global.document.getElementById = jest.fn().mockReturnValueOnce(true);
   resetPapi();
@@ -453,6 +455,10 @@ test('loadServerSettings', async () => {
   expect(app.detectionsEnabled).toBe(true);
   expect(app.papi.defaults.headers.common['X-Srv-Token']).toBe('xyz');
   expect(app.gridInfo['']).toBe(fakeInfo);
+  expect(app.assistantStatus).toBe('fault');
+  expect(faviconSpy).toHaveBeenCalled();
+  faviconSpy.mockRestore();
+  app.assistantStatus = null;
 });
 
 test('localizeMessage', () => {

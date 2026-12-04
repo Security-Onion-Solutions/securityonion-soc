@@ -1190,7 +1190,7 @@ func TestStatus(t *testing.T) {
 	ac := &AssistantCoordinator{}
 	assert.Equal(t, model.AssistantStatusUnknown, ac.Status())
 
-	ac.isRunning = true
+	ac.isRunning.Store(true)
 	assert.Equal(t, model.AssistantStatusOk, ac.Status())
 
 	ac.migrationFailed.Store(true)

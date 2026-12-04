@@ -146,22 +146,14 @@ func (c *OnionConfig) PreloadConfiguration() error {
 }
 
 func (c *OnionConfig) GetSettings(ctx context.Context, advanced bool) ([]*model.Setting, error) {
-	if err := c.waitReady(ctx); err != nil {
-		return nil, err
-	}
-	if err := c.server.CheckAuthorized(ctx, "read", "config"); err != nil {
-		return nil, err
-	}
-
-	settings, err := c.loadAllSettings(ctx, "")
-	if err != nil {
-		return nil, err
-	}
-
-	return Sort(Filter(settings, advanced)), err
+	return c.getSettings(ctx, advanced, false)
 }
 
 func (c *OnionConfig) GetSettingsStrict(ctx context.Context, advanced bool) ([]*model.Setting, error) {
+	return c.getSettings(ctx, advanced, true)
+}
+
+func (c *OnionConfig) getSettings(ctx context.Context, advanced bool, strict bool) ([]*model.Setting, error) {
 	if err := c.waitReady(ctx); err != nil {
 		return nil, err
 	}
@@ -169,7 +161,7 @@ func (c *OnionConfig) GetSettingsStrict(ctx context.Context, advanced bool) ([]*
 		return nil, err
 	}
 
-	settings, err := c.loadSettings(ctx, "", true)
+	settings, err := c.loadSettings(ctx, "", strict)
 	if err != nil {
 		return nil, err
 	}
