@@ -93,7 +93,7 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 
 	if newAgents != nil {
 		revokeSkillGrants(newAgents, shadowed)
-		renameTuningGrants(newAgents, ac.SkillLibrary)
+		renameTuningGrants(newAgents)
 		ac.applyBuiltinDefaults(newAgents)
 		ac.restoreMissingBuiltins(newAgents, newMapping)
 		ac.ensureEnabledOrchestrator(ctx, newAgents)
@@ -162,6 +162,7 @@ func parseSkillsSetting(setting *model.Setting) (map[string]model.Skill, error) 
 			Tools:           ss.Tools,
 			PersonaAddendum: ss.Persona,
 			Enabled:         ss.Enabled == nil || *ss.Enabled,
+			IsSystem:        ss.System,
 		}
 	}
 
@@ -172,15 +173,18 @@ func parseSkillsSetting(setting *model.Setting) (map[string]model.Skill, error) 
 	return skills, nil
 }
 
-const legacyTuningSkill = "Tuning"
+const (
+	legacyTuningSkill     = "Tuning"
+	manageDetectionsSkill = "ManageDetections"
+)
 
-// Built-in in 3.5 only, so a stored entry with tools is a 3.4 custom skill; Agent Studio saves system skills without them.
-var skillsAddedIn35 = []string{"ManageDetections", "ManageReports", "Schedules", "ManageSchedules"}
+// Built-in in 3.5 only, so a stored entry without the system flag is a 3.4 custom skill.
+var skillsAddedIn35 = []string{manageDetectionsSkill, "ManageReports", "Schedules", "ManageSchedules"}
 
 func dropShadowedCustomSkills(skills map[string]model.Skill) []string {
 	var dropped []string
 	for _, name := range skillsAddedIn35 {
-		if skill, ok := skills[name]; ok && len(skill.Tools) > 0 {
+		if skill, ok := skills[name]; ok && !skill.IsSystem {
 			delete(skills, name)
 			dropped = append(dropped, name)
 		}
@@ -200,25 +204,21 @@ func revokeSkillGrants(agents map[string]model.Agent, skills []string) {
 	}
 }
 
-// 3.4 saved its system Tuning skill without tools, which tells it apart from a custom one.
+// Tuning is reserved, so a stored entry can only be the 3.4 system skill.
 func carryOverTuningSkill(skills map[string]model.Skill) {
 	legacy, ok := skills[legacyTuningSkill]
-	if !ok || len(legacy.Tools) > 0 {
+	if !ok {
 		return
 	}
 
 	delete(skills, legacyTuningSkill)
-	if _, saved := skills["ManageDetections"]; !saved {
-		legacy.Name = "ManageDetections"
-		skills["ManageDetections"] = legacy
+	if _, saved := skills[manageDetectionsSkill]; !saved {
+		legacy.Name = manageDetectionsSkill
+		skills[manageDetectionsSkill] = legacy
 	}
 }
 
-func renameTuningGrants(agents map[string]model.Agent, skills map[string]model.Skill) {
-	if _, custom := skills[legacyTuningSkill]; custom {
-		return
-	}
-
+func renameTuningGrants(agents map[string]model.Agent) {
 	for name, agent := range agents {
 		i := slices.Index(agent.AllowedSkills, legacyTuningSkill)
 		if i < 0 {
@@ -226,10 +226,10 @@ func renameTuningGrants(agents map[string]model.Agent, skills map[string]model.S
 		}
 
 		granted := slices.Clone(agent.AllowedSkills)
-		if slices.Contains(granted, "ManageDetections") {
+		if slices.Contains(granted, manageDetectionsSkill) {
 			granted = slices.Delete(granted, i, i+1)
 		} else {
-			granted[i] = "ManageDetections"
+			granted[i] = manageDetectionsSkill
 		}
 
 		agent.AllowedSkills = granted
@@ -242,13 +242,11 @@ func renameTuningGrants(agents map[string]model.Agent, skills map[string]model.S
 func (ac *AssistantCoordinator) applyBuiltinSkillDefaults(skills map[string]model.Skill) {
 	for name, skill := range skills {
 		builtin, ok := ac.builtinSkills[name]
-		if !ok {
-			continue
+		skill.IsSystem = ok
+		if ok {
+			skill.AdditionalPrompt = builtin.AdditionalPrompt
+			skill.Tools = builtin.Tools
 		}
-
-		skill.IsSystem = true
-		skill.AdditionalPrompt = builtin.AdditionalPrompt
-		skill.Tools = builtin.Tools
 
 		skills[name] = skill
 	}
@@ -829,15 +827,39 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 		return ErrNameConflict
 	}
 
+	ac.agentMu.RLock()
+	_, isBuiltin := ac.builtinSkills[skill.Name]
+	ac.agentMu.RUnlock()
+
+	saved := *skill
+	saved.System = isBuiltin
+	if isBuiltin {
+		saved.Tools = nil
+	}
+
 	renamed := originalName != "" && originalName != skill.Name
+	replacesCustom := false
 
 	err := ac.updateStoredSkills(ctx, func(skills []model.StoredSkill) ([]model.StoredSkill, error) {
 		if renamed && ac.skillNameTaken(skills, skill.Name) {
 			return nil, ErrNameConflict
 		}
 
-		return upsertByName(skills, originalName, *skill, func(s model.StoredSkill) string { return s.Name }), nil
+		replacesCustom = isBuiltin && slices.Contains(skillsAddedIn35, skill.Name) &&
+			slices.ContainsFunc(skills, func(s model.StoredSkill) bool { return s.Name == skill.Name && !s.System })
+
+		return upsertByName(skills, originalName, saved, func(s model.StoredSkill) string { return s.Name }), nil
 	})
+	if err != nil {
+		return err
+	}
+
+	// The 3.4 custom skill's agents must not inherit the built-in that replaces it.
+	if replacesCustom {
+		err = ac.updateStoredAgents(ctx, func(agents []model.StoredAgent) ([]model.StoredAgent, error) {
+			return removeSkillReferences(agents, skill.Name), nil
+		})
+	}
 	if err != nil || !renamed {
 		return err
 	}

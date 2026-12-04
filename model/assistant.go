@@ -709,6 +709,8 @@ type StoredSkill struct {
 	Tools []string `json:"tools" example:"query_events,query_cases"`
 	// Addendum to the built-in guidance for a system skill; all of it otherwise.
 	Persona string `json:"persona" example:"Always cite the source of an indicator."`
+	// Set by the server when it saves a built-in skill, so a stored custom skill can't pass as one.
+	System bool `json:"system,omitempty" swaggerignore:"true"`
 }
 
 // Agent is a persona plus the skills and delegation scope it runs with, and is
