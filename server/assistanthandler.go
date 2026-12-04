@@ -2329,14 +2329,6 @@ func urlParamId(r *http.Request) string {
 	return decodePathValue(chi.URLParam(r, "id"))
 }
 
-// automationParamCodes are the codes of an invalid automation request.
-var automationParamCodes = []string{
-	"ERROR_AUTOMATION_FILTER_INVALID",
-	"ERROR_AUTOMATION_GROUPBY_INVALID",
-	"ERROR_AUTOMATION_FLOOR_INVALID",
-	"ERROR_AUTOMATION_PARAMS_INVALID",
-}
-
 // respondAutomation maps the manager's errors onto status codes, or answers with payload.
 func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Request, payload any, err error) {
 	if err == nil {
@@ -2346,7 +2338,7 @@ func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Requ
 	}
 
 	switch {
-	case slices.ContainsFunc(automationParamCodes, func(code string) bool { return strings.Contains(err.Error(), code) }):
+	case errors.Is(err, ErrInvalidAutomationParams):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_NOT_FOUND"),
 		strings.Contains(err.Error(), "ERROR_AUTOMATION_RUN_NOT_FOUND"):

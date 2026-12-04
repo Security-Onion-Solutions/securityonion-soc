@@ -39,12 +39,10 @@ const (
 	BuiltinAlertTriageAutomationId = "a1d3f5b7-9c2e-4e68-8b4a-6f0c2d9e7b13"
 )
 
-// Wrap ErrInvalidAutomationParams with %w to name the offending field in the server log:
-// respondAutomation matches on the message substring, and the client gets only the code.
 var (
 	ErrAutomationNotFound      = errors.New("ERROR_AUTOMATION_NOT_FOUND")
 	ErrAutomationKindNotFound  = errors.New("ERROR_AUTOMATION_KIND_NOT_FOUND")
-	ErrInvalidAutomationParams = errors.New("ERROR_AUTOMATION_PARAMS_INVALID")
+	ErrInvalidAutomationParams = server.ErrInvalidAutomationParams
 	ErrConfigstoreUnavailable  = errors.New("ERROR_CONFIGSTORE_UNAVAILABLE")
 
 	// A system automation can be disabled, never removed.
