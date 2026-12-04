@@ -1753,6 +1753,7 @@ func (h *AssistantHandler) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      409           "A rename targets a name already in use, or the name is reserved"
 // @Failure      500           "Internal SOC error; review SOC logs"
+// @Failure      503           "The skill is held until a failed configuration migration succeeds at a SOC restart"
 // @Router       /connect/assistant/skills/{name} [put]
 func (h *AssistantHandler) SaveSkill(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -2386,6 +2387,8 @@ func (h *AssistantHandler) respondConfigWrite(w http.ResponseWriter, r *http.Req
 		web.Respond(w, r, http.StatusNotFound, err)
 	case strings.Contains(err.Error(), "ERROR_NAME_CONFLICT"):
 		web.Respond(w, r, http.StatusConflict, err)
+	case strings.Contains(err.Error(), "ERROR_SKILL_MIGRATION_PENDING"):
+		web.Respond(w, r, http.StatusServiceUnavailable, err)
 	case strings.Contains(err.Error(), "NAME_REQUIRED"):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	default:

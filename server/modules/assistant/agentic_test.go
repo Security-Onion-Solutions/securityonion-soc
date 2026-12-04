@@ -1160,6 +1160,46 @@ func TestFailedMigrationHoldsNewBuiltinSkills(t *testing.T) {
 	assert.True(t, ac.SkillLibrary["Hunt"].Enabled)
 }
 
+func TestStartMigratesBeforeTheFirstReload(t *testing.T) {
+	tests := map[string]struct {
+		agentic    bool
+		wantSkills string
+		wantScout  []string
+	}{
+		"agentic":     {agentic: true, wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","system":true}`, wantScout: []string{"ManageDetections"}},
+		"not agentic": {wantSkills: `{"name":"Tuning","enabled":false}`, wantScout: []string{"Tuning"}},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}`, `["Tuning"]`)
+			ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: []string{"add_overrides"}, IsSystem: true, Enabled: true}
+			ac.memory = memorySettingsFixture()
+			ac.isAgentic = tc.agentic
+
+			require.NoError(t, ac.Start())
+			t.Cleanup(func() { _ = ac.Stop() })
+
+			assert.Equal(t, tc.wantSkills, store.settings[0].Value)
+			assert.Equal(t, tc.wantScout, storedScoutSkills(t, store))
+			if tc.agentic {
+				assert.False(t, ac.SkillLibrary["ManageDetections"].Enabled)
+			}
+		})
+	}
+}
+
+func TestSaveSkillRefusesHeldSkillsAfterAFailedMigration(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.migrationFailed.Store(true)
+
+	err := ac.SaveSkill(context.Background(), "ManageReports", &model.StoredSkill{Name: "ManageReports", Enabled: enabledPtr(false)})
+
+	assert.ErrorIs(t, err, ErrSkillMigrationPending)
+	assert.Empty(t, store.written)
+	require.NoError(t, ac.SaveSkill(context.Background(), "Hunt", &model.StoredSkill{Name: "Hunt", Enabled: enabledPtr(false)}))
+}
+
 func TestSaveSkillFlagsBuiltins(t *testing.T) {
 	t.Run("a disabled built-in saved with tools stays disabled", func(t *testing.T) {
 		ac, store := manageReportsCoordinator("", `[]`)

@@ -659,6 +659,9 @@ var ErrAgentNotFound = errors.New("ERROR_AGENT_NOT_FOUND")
 // would otherwise overwrite that entry, or a save uses a reserved name.
 var ErrNameConflict = errors.New("ERROR_NAME_CONFLICT")
 
+// ErrSkillMigrationPending refuses a save that would flag a skill the failed startup migration still has to migrate.
+var ErrSkillMigrationPending = errors.New("ERROR_SKILL_MIGRATION_PENDING")
+
 // SaveAgent writes a single agent into the assistant.agents setting, leaving every
 // other entry as stored. The read-modify-write happens here rather than in the
 // browser so a page holding a stale list cannot revert someone else's edit.
@@ -767,6 +770,10 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 	ac.agentMu.RLock()
 	_, isBuiltin := ac.builtinSkills[skill.Name]
 	ac.agentMu.RUnlock()
+
+	if isBuiltin && ac.migrationFailed.Load() && slices.Contains(migrations.SkillsAddedIn350, skill.Name) {
+		return ErrSkillMigrationPending
+	}
 
 	saved := *skill
 	saved.System = isBuiltin

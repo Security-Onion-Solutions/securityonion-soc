@@ -2208,6 +2208,7 @@ const i18n = {
       ERROR_NOTIFICATION_TARGETED_SEND_FAILED: 'The notification was not delivered to any of the specified destinations. Check destination settings and SOC logs for details.',
       ERROR_SCHEDULE_QUERY_FAILED: 'Failed to read schedules. Check SOC logs for details.',
       ERROR_SCHEDULE_CREATE_FAILED: 'Failed to create the schedule. Check SOC logs for details.',
+      ERROR_SKILL_MIGRATION_PENDING: 'This skill stays disabled until its configuration is migrated. Restart SOC to retry the migration, and check SOC logs for details.',
       ERROR_JINJA_NOT_SUPPORTED: 'For security reasons Jinja syntax cannot be specified in configuration values.',
       ERROR_LICENSE_INVALID: 'Security Onion Pro license is required for this operation',
       ERROR_QUERY_INVALID__GROUP_EMPTY: 'The search query has an empty group.',
