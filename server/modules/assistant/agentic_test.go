@@ -10,6 +10,7 @@ import (
 	"compress/gzip"
 	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -1114,75 +1115,6 @@ func TestReloadWarnsOfAgentsWithoutDelegation(t *testing.T) {
 	assert.Equal(t, []string{}, ac.agents["Scout"].CanDelegateTo)
 }
 
-func TestReloadCarriesOverTuningSkill(t *testing.T) {
-	manageTools := []string{"add_overrides", "update_overrides"}
-
-	tests := map[string]struct {
-		skills          string
-		agents          string
-		wantEnabled     bool
-		wantPersona     string
-		wantScoutSkills []string
-	}{
-		"an edited Tuning carries to ManageDetections": {
-			skills:          `{"name":"Tuning","enabled":false,"persona":"be careful"}`,
-			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Hunt","Tuning"]}`,
-			wantEnabled:     false,
-			wantPersona:     "be careful",
-			wantScoutSkills: []string{"Hunt", "ManageDetections"},
-		},
-		"a saved ManageDetections wins over Tuning": {
-			skills: `{"name":"Tuning","enabled":false}
-{"name":"ManageDetections","enabled":true,"persona":"newer","system":true}`,
-			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["ManageDetections","Tuning"]}`,
-			wantEnabled:     true,
-			wantPersona:     "newer",
-			wantScoutSkills: []string{"ManageDetections"},
-		},
-		"a 3.4 custom ManageDetections does not block the carry-over": {
-			skills: `{"name":"Tuning","enabled":false}
-{"name":"ManageDetections","enabled":true}`,
-			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Tuning","ManageDetections"]}`,
-			wantEnabled:     false,
-			wantScoutSkills: []string{"ManageDetections"},
-		},
-		"agents are repointed without any stored skills": {
-			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Hunt","Tuning"]}`,
-			wantEnabled:     true,
-			wantScoutSkills: []string{"Hunt", "ManageDetections"},
-		},
-		"a Tuning stored with tools still carries over": {
-			skills:          `{"name":"Tuning","enabled":false,"tools":["query_detections"]}`,
-			agents:          `{"name":"Scout","enabled":false,"allowedSkills":["Tuning"]}`,
-			wantEnabled:     false,
-			wantScoutSkills: []string{"ManageDetections"},
-		},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			ac, store := configWriteCoordinator("")
-			ac.builtinSkills["ManageDetections"] = model.Skill{Name: "ManageDetections", Tools: manageTools, IsSystem: true, Enabled: true}
-			ac.SkillLibrary = map[string]model.Skill{"ManageDetections": ac.builtinSkills["ManageDetections"]}
-			store.settings = []*model.Setting{
-				{Id: ConfigSettingSkills, Value: tc.skills},
-				{Id: ConfigSettingAgents, Value: tc.agents},
-			}
-
-			ac.reloadAgentConfiguration(context.Background())
-
-			manage := ac.SkillLibrary["ManageDetections"]
-			assert.Equal(t, "ManageDetections", manage.Name)
-			assert.Equal(t, manageTools, manage.Tools)
-			assert.Equal(t, tc.wantEnabled, manage.Enabled)
-			assert.Equal(t, tc.wantPersona, manage.PersonaAddendum)
-			assert.NotContains(t, ac.SkillLibrary, "Tuning")
-			assert.Equal(t, tc.wantScoutSkills, ac.agents["Scout"].AllowedSkills)
-			assert.Empty(t, store.written)
-		})
-	}
-}
-
 func manageReportsCoordinator(skills string, scoutSkills string) (*AssistantCoordinator, *fakeConfigstore) {
 	ac, store := configWriteCoordinator("")
 	ac.builtinSkills["ManageReports"] = model.Skill{Name: "ManageReports", Tools: []string{"update_custom_report"}, IsSystem: true, Enabled: true}
@@ -1194,28 +1126,75 @@ func manageReportsCoordinator(skills string, scoutSkills string) (*AssistantCoor
 	return ac, store
 }
 
-func TestReloadIgnoresCustomSkillWithBuiltinName(t *testing.T) {
+func storedScoutSkills(t *testing.T, store *fakeConfigstore) []string {
+	var agent model.StoredAgent
+	require.NoError(t, json.Unmarshal([]byte(store.settings[1].Value), &agent))
+	return agent.AllowedSkills
+}
+
+func TestMigrateSkills35(t *testing.T) {
 	tests := map[string]struct {
-		skill      string
+		skills     string
+		scout      string
+		wantSkills string
 		wantScout  []string
 		wantLogged []any
 	}{
-		"a 3.4 custom skill with tools":    {skill: `{"name":"ManageReports","tools":["query_reports"]}`, wantScout: []string{"Hunt"}, wantLogged: []any{"ManageReports"}},
-		"a 3.4 custom skill without tools": {skill: `{"name":"ManageReports"}`, wantScout: []string{"Hunt"}, wantLogged: []any{"ManageReports"}},
-		"a saved system skill":             {skill: `{"name":"ManageReports","system":true}`, wantScout: []string{"Hunt", "ManageReports"}},
+		"an edited Tuning becomes the flagged ManageDetections": {
+			skills:     `{"name":"Tuning","enabled":false,"persona":"be careful"}`,
+			scout:      `["Hunt","Tuning"]`,
+			wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"be careful","system":true}`,
+			wantScout:  []string{"Hunt", "ManageDetections"},
+		},
+		"a saved ManageDetections wins over Tuning": {
+			skills: `{"name":"Tuning","enabled":false}
+{"name":"ManageDetections","enabled":true,"tools":null,"persona":"newer","system":true}`,
+			scout:      `["ManageDetections","Tuning"]`,
+			wantSkills: `{"name":"ManageDetections","enabled":true,"tools":null,"persona":"newer","system":true}`,
+			wantScout:  []string{"ManageDetections"},
+		},
+		"3.4 custom skills under built-in names are deleted, with or without tools": {
+			skills: `{"name":"ManageReports","tools":["query_reports"]}
+{"name":"Schedules"}
+{"name":"Mine","tools":["query_events"],"persona":""}`,
+			scout:      `["Hunt","ManageReports","Schedules","Mine"]`,
+			wantSkills: `{"name":"Mine","tools":["query_events"],"persona":""}`,
+			wantScout:  []string{"Hunt", "Mine"},
+			wantLogged: []any{"ManageReports", "Schedules"},
+		},
+		"a 3.4 custom ManageDetections does not block Tuning": {
+			skills: `{"name":"Tuning","enabled":false}
+{"name":"ManageDetections","tools":["query_detections"]}`,
+			scout:      `["Tuning","ManageDetections"]`,
+			wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","system":true}`,
+			wantScout:  []string{"ManageDetections"},
+			wantLogged: []any{"ManageDetections"},
+		},
+		"only grants to migrate": {
+			scout:     `["Hunt","Tuning"]`,
+			wantScout: []string{"Hunt", "ManageDetections"},
+		},
+		"nothing to migrate": {
+			skills:     `{"name":"ManageReports","system":true}`,
+			scout:      `["Hunt","ManageReports"]`,
+			wantSkills: `{"name":"ManageReports","system":true}`,
+			wantScout:  []string{"Hunt", "ManageReports"},
+		},
 	}
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			ac, _ := manageReportsCoordinator(tc.skill, `["Hunt","ManageReports"]`)
+			ac, store := manageReportsCoordinator(tc.skills, tc.scout)
 			h := memory.New()
 			ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
 
-			ac.reloadAgentConfiguration(ctx)
+			ac.migrateSkills35(ctx)
+			written := len(store.written)
+			ac.migrateSkills35(ctx)
 
-			assert.True(t, ac.SkillLibrary["ManageReports"].IsSystem)
-			assert.Equal(t, []string{"update_custom_report"}, ac.SkillLibrary["ManageReports"].Tools)
-			assert.Equal(t, tc.wantScout, ac.agents["Scout"].AllowedSkills)
+			assert.Equal(t, written, len(store.written), "a second start has nothing to migrate")
+			assert.Equal(t, tc.wantSkills, store.settings[0].Value)
+			assert.Equal(t, tc.wantScout, storedScoutSkills(t, store))
 
 			var logged []any
 			for _, e := range h.Entries {
@@ -1226,6 +1205,26 @@ func TestReloadIgnoresCustomSkillWithBuiltinName(t *testing.T) {
 			assert.Equal(t, tc.wantLogged, logged)
 		})
 	}
+}
+
+func TestMigrateSkills35KeepsSkillsWhenAgentsWriteFails(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	store.err = errors.New("unavailable")
+
+	ac.migrateSkills35(context.Background())
+
+	assert.Equal(t, `{"name":"ManageReports","tools":["query_reports"]}`, store.settings[0].Value)
+}
+
+func TestGrantAfterMigrationSurvivesReload(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.migrateSkills35(context.Background())
+
+	require.NoError(t, ac.SaveAgent(context.Background(), "Scout", &model.StoredAgent{Name: "Scout", Enabled: enabledPtr(false), AllowedSkills: []string{"ManageReports"}, CanDelegateTo: []string{}}))
+	ac.reloadAgentConfiguration(context.Background())
+
+	assert.Equal(t, []string{"ManageReports"}, storedScoutSkills(t, store))
+	assert.Equal(t, []string{"ManageReports"}, ac.agents["Scout"].AllowedSkills)
 }
 
 func TestSaveSkillFlagsBuiltins(t *testing.T) {
@@ -1239,21 +1238,10 @@ func TestSaveSkillFlagsBuiltins(t *testing.T) {
 		assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
 	})
 
-	t.Run("saving a built-in over a 3.4 custom skill keeps its agents off the built-in", func(t *testing.T) {
-		ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["Hunt","ManageReports"]`)
-
-		require.NoError(t, ac.SaveSkill(context.Background(), "ManageReports", &model.StoredSkill{Name: "ManageReports", Enabled: enabledPtr(true)}))
-		ac.reloadAgentConfiguration(context.Background())
-		ac.reloadAgentConfiguration(context.Background())
-
-		assert.Len(t, store.written, 2)
-		assert.Equal(t, []string{"Hunt"}, ac.agents["Scout"].AllowedSkills)
-	})
-
 	t.Run("a custom skill is never flagged", func(t *testing.T) {
 		ac, store := manageReportsCoordinator("", `[]`)
 
-		require.NoError(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine", Tools: []string{"query_reports"}}))
+		require.NoError(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine", Tools: []string{"query_reports"}, System: true}))
 		assert.NotContains(t, store.written[0], `"system"`)
 	})
 }

@@ -925,6 +925,7 @@ func (ac *AssistantCoordinator) Start() error {
 	ac.sweepOrphanedAutomationWork(ac.srv.Context)
 
 	if ac.isAgentic {
+		ac.migrateSkills35(ac.srv.Context)
 		ac.reloadAgentConfiguration(ac.srv.Context)
 	}
 
