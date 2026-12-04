@@ -17,6 +17,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/detections"
+	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
 	"github.com/openai/openai-go/v3"
@@ -2164,10 +2165,11 @@ func TestOpenAIAdapter_SendMessageStream(t *testing.T) {
 				assert.Error(t, err)
 				assert.NotNil(t, resp)
 				assert.Equal(t, tt.expectedStatus, resp.StatusCode)
-				// Read body to verify the real error rides in a parseable SSE error event.
+				// Read body to verify the error rides in a parseable SSE error event, without its detail.
 				body := readResponseBody(t, resp)
 				assert.Contains(t, body, `"type":"error"`)
-				assert.Contains(t, body, "stream connection failed")
+				assert.Contains(t, body, web.GENERIC_ERROR_MESSAGE)
+				assert.NotContains(t, body, "stream connection failed")
 				return
 			}
 

@@ -2841,7 +2841,7 @@ func TestSaveMemoryGlobalRequiresWriteGlobal(t *testing.T) {
 
 	err := ac.SaveMemory(memoryTestCtx(), &model.Memory{MemoryText: "the DMZ is 10.4.0.0/16"})
 
-	assert.ErrorIs(t, err, ErrUnauthorizedMemory)
+	assert.Equal(t, ErrUnauthorizedMemory, err)
 }
 
 func TestSaveMemoryAnotherUserRequiresWriteAll(t *testing.T) {
@@ -2849,7 +2849,7 @@ func TestSaveMemoryAnotherUserRequiresWriteAll(t *testing.T) {
 
 	err := ac.SaveMemory(memoryTestCtx(), &model.Memory{MemoryText: "prefers light mode", TargetUserId: new("user-2")})
 
-	assert.ErrorIs(t, err, ErrUnauthorizedMemory)
+	assert.Equal(t, ErrUnauthorizedMemory, err)
 }
 
 // An edit that moves a memory out of global scope still needs write_global,
@@ -2905,7 +2905,7 @@ func TestRemoveMemoryChecksScope(t *testing.T) {
 
 	err := ac.RemoveMemory(memoryTestCtx(), "mem-1")
 
-	assert.ErrorIs(t, err, ErrUnauthorizedMemory)
+	assert.Equal(t, ErrUnauthorizedMemory, err)
 	mDB.AssertExpectations(t)
 }
 

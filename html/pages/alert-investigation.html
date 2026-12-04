@@ -25,7 +25,7 @@
             <span class="text-caption ml-2" :class="$root.getSeverityColorClass(notification.severity, true)">{{ severityLabel(notification.severity) }}</span>
             <div>{{ notification.title }}</div>
             <div v-if="notification.summary">{{ notification.summary }}</div>
-            <div v-if="notification.failed && notification.error" class="mt-1">{{ notification.error }}</div>
+            <div v-if="notification.failed && notification.error" class="mt-1">{{ i18n[notification.error] || notification.error }}</div>
           </v-alert>
           <div class="text-body-2 alert-investigation-report" v-html="formatMarkdown(summary(automatedId()).report)" data-aid="alert_investigation_automated_report"></div>
           <v-btn variant="text" color="primary" class="mt-2" :to="automatedLink()" data-aid="alert_investigation_automated_open">

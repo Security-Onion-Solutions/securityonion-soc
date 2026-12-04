@@ -179,7 +179,7 @@ Object.assign(assistantRouteForTools.component.methods, (function() {
               const owner = activeChild.parentToolUse;
               switch (c.type) {
                 case 'error':
-                  this.$root.showError(this.i18n.assistantToolUseFail + ': ' + c.error.message);
+                  this.$root.showError(this.i18n.assistantToolUseFail + ': ' + (this.i18n[c.error.message] || c.error.message));
                   break;
                 case 'message_start':
                   childMsg = this.handleDelegationMessageStart(owner);
@@ -215,7 +215,7 @@ Object.assign(assistantRouteForTools.component.methods, (function() {
             // Normal (parent / top-level) tool result rendering.
             switch (c.type) {
               case 'error':
-                this.$root.showError(this.i18n.assistantToolUseFail + ': ' + c.error.message);
+                this.$root.showError(this.i18n.assistantToolUseFail + ': ' + (this.i18n[c.error.message] || c.error.message));
                 break;
               case 'message_start':
                 if (isCurrentSession) {

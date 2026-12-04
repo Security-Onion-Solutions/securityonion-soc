@@ -59,8 +59,12 @@ var ErrSessionTagExists = errors.New("ERROR_SESSION_TAG_EXISTS")
 // ErrSessionTagMissing means the session does not have the tag being removed (409).
 var ErrSessionTagMissing = errors.New("ERROR_SESSION_TAG_MISSING")
 
-// ErrSessionAttachedToCases is wrapped with the case count, which the UI parses from the message (409).
+// ErrSessionAttachedToCases means the session can't be unshared while cases reference it (409).
 var ErrSessionAttachedToCases = errors.New("ERROR_SESSION_ATTACHED_TO_CASES")
+
+// ErrInvalidAutomationParams means an automation request has an invalid param (400); wrap it to
+// name the field in the server log, since the client gets only the leading code.
+var ErrInvalidAutomationParams = errors.New("ERROR_AUTOMATION_PARAMS_INVALID")
 
 // ErrToolAlreadyResolved is returned when the targeted tool_use already has a
 // tool_result in the session's history, so approving or rejecting it again must

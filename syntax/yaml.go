@@ -31,7 +31,7 @@ func ValidateYaml(value string) error {
 		// Clean up error string
 		errMsg := strings.Replace(err.Error(), " into map[string]interface {}", "", 1)
 
-		// Prepend error message with ERROR_ to ensure the string does not get replaced by the safestring method in BaseHandler.
+		// The code reaches the caller; the parser detail after it is only logged.
 		err = errors.New("ERROR_MALFORMED_YAML -> " + errMsg)
 	}
 

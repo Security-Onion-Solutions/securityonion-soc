@@ -7540,12 +7540,12 @@ test('updateSessionTag', async () => {
   expect(put).toHaveBeenCalledWith(`/assistant/sessions/${sessionId}`, { action: action, tag: tag });
   expect(showError).not.toHaveBeenCalled();
 
-  put = mockPapi('put', {}, { response: { data: 'ERROR_SESSION_ATTACHED_TO_CASES 2' } });
+  put = mockPapi('put', {}, { response: { data: 'ERROR_SESSION_ATTACHED_TO_CASES' } });
 
   await comp.updateSessionTag(sessionId, action, tag);
 
   expect(put).toHaveBeenCalledWith(`/assistant/sessions/${sessionId}`, { action: action, tag: tag });
-  expect(showError).toHaveBeenCalledWith('Unable to unshare session. The session is attached to 2 case(s).');
+  expect(showError).toHaveBeenCalledWith('ERROR_SESSION_ATTACHED_TO_CASES');
 });
 
 test('attachToCase', async () => {
@@ -8108,6 +8108,24 @@ test('executeTool nests delegation output and completes the delegate on resoluti
   // The resumed parent turn rendered top-level, not nested.
   const parentMsg = comp.messages[comp.messages.length - 1];
   expect(parentMsg.content).toBe('parentwrap');
+});
+
+test('executeTool shows a stream error code as its localized text', async () => {
+  const showErrorMock = mockShowError();
+  comp.currentChatId = fakeSessionId;
+  comp.currentModel = 'test-model';
+  comp.messages = [];
+
+  mockPapi('post', mockToolStream([
+    sseChunk({ type: 'error', error: { message: 'ERROR_ASSISTANT_TOOL_NO_RESULT' } }),
+    sseChunk({ type: 'error', error: { message: 'The request could not be processed.' } }),
+    'data: [DONE]\n\n',
+  ]));
+
+  await comp.executeTool({ ...fakeToolUse });
+
+  expect(showErrorMock).toHaveBeenCalledWith(comp.i18n.assistantToolUseFail + ': ' + comp.i18n.ERROR_ASSISTANT_TOOL_NO_RESULT);
+  expect(showErrorMock).toHaveBeenCalledWith(comp.i18n.assistantToolUseFail + ': The request could not be processed.');
 });
 
 test('executeTool errors the active delegate card when the stream dies mid-delegation', async () => {

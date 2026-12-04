@@ -692,6 +692,9 @@ func TestSaveAutomationRequiresAnAvailableAgent(t *testing.T) {
 			err := ac.SaveAutomation(automationSaveCtx(), automation)
 
 			assert.ErrorIs(t, err, ErrInvalidAutomationParams)
+			if strings.TrimSpace(tt.agent) != "" {
+				assert.Equal(t, ErrAutomationAgentUnavailable.Error(), web.ConvertErrorToSafeString(err))
+			}
 			assert.Empty(t, cfg.updates)
 		})
 	}

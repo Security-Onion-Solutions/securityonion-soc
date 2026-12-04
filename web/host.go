@@ -20,6 +20,7 @@ import (
 	"github.com/apex/log"
 	"github.com/go-chi/chi/v5"
 	"github.com/gorilla/websocket"
+	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/rbac"
 )
 
@@ -321,10 +322,26 @@ func (host *Host) Preprocess(ctx context.Context, req *http.Request) (context.Co
 	return ctx, statusCode, err
 }
 
+// ConvertErrorToSafeString returns only the leading ERROR_ code, so no server detail after it
+// reaches the caller; a permission error becomes ERROR_PERMISSION_DENIED and any other error the
+// generic message.
 func ConvertErrorToSafeString(err error) string {
+	var unauthorizedError *model.Unauthorized
+	if errors.As(err, &unauthorizedError) {
+		return "ERROR_PERMISSION_DENIED"
+	}
+
 	msg := err.Error()
 	if !strings.HasPrefix(msg, "ERROR_") {
-		msg = GENERIC_ERROR_MESSAGE
+		return GENERIC_ERROR_MESSAGE
 	}
+
+	end := strings.IndexFunc(msg, func(r rune) bool {
+		return !(r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '_')
+	})
+	if end != -1 {
+		msg = msg[:end]
+	}
+
 	return msg
 }

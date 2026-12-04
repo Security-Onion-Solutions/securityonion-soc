@@ -1416,21 +1416,21 @@ func writeSSEDone(w http.ResponseWriter) {
 func (h *AssistantHandler) respondToolTurnError(w http.ResponseWriter, r *http.Request, logger log.Interface, err error, logMsg string) {
 	if errors.Is(err, ErrToolTurnBusy) {
 		logger.WithError(err).Warn("tool turn busy; another tool is running for this session")
-		web.Respond(w, r, http.StatusConflict, err.Error())
+		web.Respond(w, r, http.StatusConflict, err)
 
 		return
 	}
 
 	if errors.Is(err, ErrToolUseNotFound) {
 		logger.WithError(err).Warn("tool request targets an unknown tool_use")
-		web.Respond(w, r, http.StatusNotFound, err.Error())
+		web.Respond(w, r, http.StatusNotFound, err)
 
 		return
 	}
 
 	if errors.Is(err, ErrToolAlreadyResolved) || errors.Is(err, ErrToolRequestMismatch) {
 		logger.WithError(err).Warn("tool request rejected by validation")
-		web.Respond(w, r, http.StatusBadRequest, err.Error())
+		web.Respond(w, r, http.StatusBadRequest, err)
 
 		return
 	}
@@ -1445,7 +1445,7 @@ func (h *AssistantHandler) respondToolTurnError(w http.ResponseWriter, r *http.R
 func (h *AssistantHandler) respondChatError(w http.ResponseWriter, r *http.Request, logger log.Interface, err error, logMsg string) {
 	if errors.Is(err, ErrAgentBusy) || errors.Is(err, ErrToolTurnBusy) {
 		logger.WithError(err).Warn(logMsg)
-		web.Respond(w, r, http.StatusConflict, err.Error())
+		web.Respond(w, r, http.StatusConflict, err)
 
 		return
 	}
@@ -1453,7 +1453,7 @@ func (h *AssistantHandler) respondChatError(w http.ResponseWriter, r *http.Reque
 	logger.WithError(err).Error(logMsg)
 
 	if isClientError(err) {
-		web.Respond(w, r, http.StatusBadRequest, err.Error())
+		web.Respond(w, r, http.StatusBadRequest, err)
 	} else {
 		web.Respond(w, r, http.StatusInternalServerError, "ERROR_UPSTREAM_SERVICE_ERROR")
 	}
@@ -2338,13 +2338,14 @@ func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Requ
 	}
 
 	switch {
+	case errors.Is(err, ErrInvalidAutomationParams):
+		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_NOT_FOUND"),
 		strings.Contains(err.Error(), "ERROR_AUTOMATION_RUN_NOT_FOUND"):
 		web.Respond(w, r, http.StatusNotFound, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_KIND_NOT_FOUND"):
 		web.Respond(w, r, http.StatusBadRequest, err)
-	case strings.Contains(err.Error(), "ERROR_AUTOMATION_PARAMS_INVALID"),
-		strings.Contains(err.Error(), "ERROR_LICENSE_INVALID"):
+	case strings.Contains(err.Error(), "ERROR_LICENSE_INVALID"):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_SYSTEM_AUTOMATION_UNDELETABLE"):
 		web.Respond(w, r, http.StatusForbidden, err)

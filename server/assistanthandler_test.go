@@ -1265,7 +1265,7 @@ func TestUpdateSession(t *testing.T) {
 		{name: "automation", action: "add", present: true, err: ErrSessionAutomationTags, status: http.StatusConflict, body: "ERROR_SESSION_AUTOMATION_TAGS"},
 		{name: "exists", action: "add", present: true, err: ErrSessionTagExists, status: http.StatusConflict, body: "ERROR_SESSION_TAG_EXISTS"},
 		{name: "missing", action: "remove", present: false, err: ErrSessionTagMissing, status: http.StatusConflict, body: "ERROR_SESSION_TAG_MISSING"},
-		{name: "attached to cases", action: "remove", present: false, err: fmt.Errorf("%w %d", ErrSessionAttachedToCases, 2), status: http.StatusConflict, body: "ERROR_SESSION_ATTACHED_TO_CASES 2"},
+		{name: "attached to cases", action: "remove", present: false, err: fmt.Errorf("%w %d", ErrSessionAttachedToCases, 2), status: http.StatusConflict, body: "ERROR_SESSION_ATTACHED_TO_CASES"},
 		{name: "unauthorized", action: "add", present: true, err: model.NewUnauthorized("test-user", "write_authored", "assistant"), status: http.StatusForbidden, body: "ERROR_PERMISSION_DENIED"},
 		{name: "write failure", action: "add", present: true, err: errors.New("es down"), status: http.StatusInternalServerError, body: web.GENERIC_ERROR_MESSAGE},
 	}
@@ -3636,11 +3636,12 @@ func TestDeleteMemoryMapsErrors(t *testing.T) {
 	}
 }
 
-// The assistant module owns the real error values, which the server package cannot import.
+// Stand-ins for the assistant module's errors, which the server package cannot import; the params
+// error wraps the real sentinel, which lives here.
 var (
 	errAutomationNotFoundStub     = errors.New("ERROR_AUTOMATION_NOT_FOUND")
 	errAutomationKindNotFoundStub = errors.New("ERROR_AUTOMATION_KIND_NOT_FOUND")
-	errAutomationParamsStub       = fmt.Errorf("%w: displayName is required", errors.New("ERROR_AUTOMATION_PARAMS_INVALID"))
+	errAutomationParamsStub       = fmt.Errorf("%w: displayName is required", ErrInvalidAutomationParams)
 	errAutomationRunNotFoundStub  = errors.New("ERROR_AUTOMATION_RUN_NOT_FOUND")
 )
 
@@ -3785,10 +3786,14 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 		name       string
 		err        error
 		wantStatus int
+		wantBody   string
 	}{
 		{name: "saved", err: nil, wantStatus: http.StatusOK},
 		{name: "unknown kind", err: errAutomationKindNotFoundStub, wantStatus: http.StatusBadRequest},
-		{name: "bad params", err: errAutomationParamsStub, wantStatus: http.StatusBadRequest},
+		{name: "bad params", err: errAutomationParamsStub, wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_PARAMS_INVALID"},
+		{name: "bad filter", err: fmt.Errorf("%w: %w", errors.New("ERROR_AUTOMATION_FILTER_INVALID"), ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_FILTER_INVALID"},
+		{name: "bad group by", err: fmt.Errorf("%w: %w", errors.New("ERROR_AUTOMATION_GROUPBY_INVALID"), ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_GROUPBY_INVALID"},
+		{name: "bad floor", err: fmt.Errorf("%w: %w", errors.New("ERROR_AUTOMATION_FLOOR_INVALID"), ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_FLOOR_INVALID"},
 		{name: "missing", err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
 		{name: "broken", err: errors.New("no requestor in context"), wantStatus: http.StatusInternalServerError},
 	}
@@ -3803,6 +3808,9 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 				model.Automation{DisplayName: "Nightly"}))
 
 			assert.Equal(t, c.wantStatus, w.Code)
+			if c.wantBody != "" {
+				assert.Equal(t, c.wantBody, w.Body.String())
+			}
 		})
 	}
 }
@@ -3969,7 +3977,7 @@ func TestGetAllAutomationRunsMapsErrors(t *testing.T) {
 	}{
 		{name: "found", err: nil, wantStatus: http.StatusOK},
 		{name: "bad automation", err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
-		{name: "search too long", err: errors.New("ERROR_AUTOMATION_PARAMS_INVALID: search must be at most 256 characters"), wantStatus: http.StatusBadRequest},
+		{name: "search too long", err: fmt.Errorf("%w: search must be at most 256 characters", ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest},
 		{name: "broken", err: errors.New("postgres is down"), wantStatus: http.StatusInternalServerError},
 	}
 
