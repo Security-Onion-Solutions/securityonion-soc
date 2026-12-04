@@ -12,6 +12,11 @@ let comp;
 let originalConsole;
 let mockLocalStorage;
 
+// The permissions this page checks, as the default roles hold them.
+const ANALYST_PERMISSIONS = ['assistant/read', 'assistant/read_authored', 'assistant/write_authored', 'automations/read', 'events/read', 'memory/read_authored', 'memory/write_self'];
+const AUDITOR_PERMISSIONS = ['assistant/read', 'assistant/read_authored', 'automations/read', 'events/read', 'memory/read_all', 'memory/read_authored', 'memory/read_global'];
+const SUPERUSER_PERMISSIONS = ANALYST_PERMISSIONS.concat(['config/read', 'config/write', 'memory/read_all', 'memory/read_global', 'memory/write_all', 'memory/write_global']);
+
 // Assistant client parameters for an enabled, licensed, agentic deployment.
 const agenticParams = () => ({
   enabled: true,
@@ -56,6 +61,7 @@ beforeEach(() => {
 
   comp.$root.isLicensed = jest.fn().mockReturnValue(true);
   comp.$root.user = { id: 'admin-1', roles: ['superuser'] };
+  comp.$root.permissions = SUPERUSER_PERMISSIONS;
   comp.$root.showError = jest.fn();
   comp.$root.startLoading = jest.fn();
   comp.$root.stopLoading = jest.fn();
@@ -159,21 +165,19 @@ test('initAssistant loads no data when the assistant is not in agentic mode', ()
   expect(comp.models).toEqual([]);
 });
 
-test('anyone with Onion AI access sees the page; anyone else loads nothing', () => {
-  for (const roles of [['analyst'], ['auditor'], ['superuser']]) {
-    comp.$root.user = { id: 'u', roles };
+test('anyone with assistant/read sees the page; anyone else loads nothing', () => {
+  for (const permissions of [ANALYST_PERMISSIONS, AUDITOR_PERMISSIONS, SUPERUSER_PERMISSIONS]) {
+    comp.$root.permissions = permissions;
     comp.agents = [];
     comp.initAssistant(agenticParams());
     expect(comp.agents.length).toBeGreaterThan(0);
   }
 
-  for (const roles of [['limited-analyst'], ['limited-auditor']]) {
-    comp.$root.user = { id: 'u', roles };
-    comp.agents = [];
-    comp.initAssistant(agenticParams());
-    expect(comp.paramsLoaded).toBe(true);
-    expect(comp.agents).toEqual([]);
-  }
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'assistant/read');
+  comp.agents = [];
+  comp.initAssistant(agenticParams());
+  expect(comp.paramsLoaded).toBe(true);
+  expect(comp.agents).toEqual([]);
 
   const memoryOnly = agenticParams();
   memoryOnly.agentic = false;
@@ -184,6 +188,21 @@ test('anyone with Onion AI access sees the page; anyone else loads nothing', () 
   expect(comp.memoryEnabled).toBe(true);
   expect(comp.tab).toBe(tab);
   expect(comp.agents).toEqual([]);
+});
+
+test('with agentic off, the page also needs a memory read permission', () => {
+  const memoryOnly = agenticParams();
+  memoryOnly.agentic = false;
+  memoryOnly.memoryEnabled = true;
+
+  comp.$root.permissions = ['assistant/read'];
+  comp.tab = 'agents';
+  comp.initAssistant(memoryOnly);
+  expect(comp.tab).toBe('agents');
+
+  comp.$root.permissions = ['assistant/read', 'memory/read_global'];
+  comp.initAssistant(memoryOnly);
+  expect(comp.tab).toBe('memories');
 });
 
 test('initAssistant tolerates null/empty parameters', () => {
@@ -519,30 +538,73 @@ test('an orchestrator can be disabled while another stays enabled', async () => 
   expect(savedRow(put).row.enabled).toBe(false);
 });
 
-test('only superusers can edit configuration and other users\' memories', () => {
+test('editing configuration needs both config/write and config/read', () => {
+  comp.$root.permissions = ['config/write', 'config/read'];
+  expect(comp.canEditConfig()).toBe(true);
+  comp.$root.permissions = ['config/write'];
+  expect(comp.canEditConfig()).toBe(false);
+  comp.$root.permissions = ['config/read'];
+  expect(comp.canEditConfig()).toBe(false);
+});
+
+test('any memory read permission shows memories', () => {
+  for (const permission of ['memory/read_authored', 'memory/read_global', 'memory/read_all']) {
+    comp.$root.permissions = [permission];
+    expect(comp.canReadMemories()).toBe(true, permission);
+  }
+  comp.$root.permissions = ['assistant/read', 'memory/write_self'];
+  expect(comp.canReadMemories()).toBe(false);
+});
+
+test('editing a memory needs the write permission for whose memory it is', () => {
   const user = comp.$root.user;
   const own = { scope: 'user', targetUserId: 'me' };
   const others = { scope: 'user', targetUserId: 'someone-else' };
   const global = { scope: 'global', targetUserId: '' };
+  const editable = () => [own, others, global].map(mem => comp.canEditMemory(mem));
   try {
-    comp.$root.user = { id: 'me', roles: ['superuser'] };
-    expect(comp.canEditConfig()).toBe(true);
-    expect([own, others, global].every(mem => comp.canEditMemory(mem))).toBe(true);
-    expect(comp.memoryScopeItems(own).map(i => i.value)).toEqual(['user', 'global']);
-
-    comp.$root.user = { id: 'me', roles: ['analyst'] };
-    expect(comp.canEditConfig()).toBe(false);
-    expect(comp.canEditMemory(own)).toBe(true);
-    expect(comp.canEditMemory(others)).toBe(false);
-    expect(comp.canEditMemory(global)).toBe(false);
-    expect(comp.memoryScopeItems(own).map(i => i.value)).toEqual(['user']);
-    expect(comp.memoryScopeItems(global).map(i => i.value)).toEqual(['user', 'global']);
-
-    comp.$root.user = { id: 'me', roles: ['auditor'] };
-    expect(comp.canEditMemory(own)).toBe(false);
+    comp.$root.user = { id: 'me', roles: [] };
+    comp.$root.permissions = ['memory/write_self'];
+    expect(editable()).toEqual([true, false, false]);
+    comp.$root.permissions = ['memory/write_all'];
+    expect(editable()).toEqual([false, true, false]);
+    comp.$root.permissions = ['memory/write_global'];
+    expect(editable()).toEqual([false, false, true]);
+    comp.$root.permissions = [];
+    expect(editable()).toEqual([false, false, false]);
   } finally {
     comp.$root.user = user;
   }
+});
+
+test('the scope choices follow the write permissions and keep the current scope', () => {
+  const scopes = (scope) => comp.memoryScopeItems({ scope }).map(i => i.value);
+
+  comp.$root.permissions = ['memory/write_self', 'memory/write_global'];
+  expect(scopes('user')).toEqual(['user', 'global']);
+  comp.$root.permissions = ['memory/write_self'];
+  expect(scopes('user')).toEqual(['user']);
+  expect(scopes('global')).toEqual(['user', 'global']);
+  comp.$root.permissions = ['memory/write_global'];
+  expect(scopes('user')).toEqual(['user', 'global']);
+  expect(scopes('global')).toEqual(['global']);
+  comp.$root.permissions = [];
+  expect(scopes('user')).toEqual(['user']);
+  expect(scopes('global')).toEqual(['global']);
+});
+
+test('a new memory starts in a scope the user can write', () => {
+  comp.$root.permissions = ['memory/write_global'];
+  comp.showAddMemory();
+  expect(comp.newMemory.scope).toBe('global');
+
+  comp.$root.permissions = ['memory/write_self'];
+  comp.showAddMemory();
+  expect(comp.newMemory.scope).toBe('user');
+
+  comp.$root.permissions = ['memory/write_self', 'memory/write_global'];
+  comp.showAddMemory();
+  expect(comp.newMemory.scope).toBe('user');
 });
 
 test('duplicating a custom agent appends an editable copy with a free name', async () => {
@@ -1990,6 +2052,28 @@ test('an unknown automation in the link is ignored, but the tab still applies', 
   expect(comp.tab).toBe('agents', 'no query leaves the page where it was');
 });
 
+test('a tab in the link applies only when the user can see that tab', () => {
+  comp.agentic = true;
+
+  comp.$route.query = { tab: 'automations' };
+  comp.tab = 'agents';
+  comp.$root.permissions = ['assistant/read'];
+  comp.applyRouteQuery();
+  expect(comp.tab).toBe('agents');
+  comp.$root.permissions = ['assistant/read', 'automations/read'];
+  comp.applyRouteQuery();
+  expect(comp.tab).toBe('automations');
+
+  comp.$route.query = { tab: 'memories' };
+  comp.tab = 'agents';
+  comp.$root.permissions = ['assistant/read'];
+  comp.applyRouteQuery();
+  expect(comp.tab).toBe('agents');
+  comp.$root.permissions = ['assistant/read', 'memory/read_authored'];
+  comp.applyRouteQuery();
+  expect(comp.tab).toBe('memories');
+});
+
 test('custom automations are hidden behind the read-only flag', () => {
   expect(comp.automationsReadOnly).toBe(true);
 });
@@ -2461,13 +2545,12 @@ describe('run now and stop', () => {
     expect(comp.openStopAutomation).toHaveBeenCalledTimes(action === 'stop' ? 1 : 0);
   });
 
-  // On a hard refresh, $root.user arrives after the page renders.
   test.each([
-    ['a superuser', { id: 'admin-1', roles: ['superuser'] }, 8],
-    ['an analyst', { id: 'analyst-1', roles: ['analyst'] }, 7],
-    ['a user not loaded yet', null, 7],
-  ])('the Manual Control column shows only for users who can change automations: %s', (_, user, count) => {
-    comp.$root.user = user;
+    ['a superuser', SUPERUSER_PERMISSIONS, 8],
+    ['an analyst', ANALYST_PERMISSIONS, 7],
+    ['permissions not loaded yet', [], 7],
+  ])('the Manual Control column shows only for users who can change automations: %s', (_, permissions, count) => {
+    comp.$root.permissions = permissions;
     const headers = comp.automationHeaders();
     expect(headers.length).toBe(count);
     expect(headers[6]).toEqual(expect.objectContaining({ title: 'Auto Start', value: 'enabled' }));

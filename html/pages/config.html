@@ -343,9 +343,17 @@
 														</div>
 													</v-form>
 													<p>* {{ i18n.requiredField }}</p>
-													<v-btn v-if="!isEntryEmpty(selected, entry)" id="'setting-element-' + entryIdx + '-delete-' + entry['field']" icon variant="text" size="small" @click="showClearEntryDialog(selected, entryIdx)" :title="i18n.settingDeleteEntryHelp" data-aid="config_item_delete_entry" :aria-label="i18n.settingDeleteEntryHelp">
-														<v-icon color="error">fa-trash</v-icon>
-													</v-btn>
+													<div class="text-right">
+														<v-btn v-if="!isEntryEmpty(selected, entry)" :id="'setting-entry-' + entryIdx + '-delete'" icon variant="text" size="small" @click="showClearEntryDialog(selected, entryIdx)" :title="i18n.settingDeleteEntryHelp" data-aid="config_item_delete_entry" :aria-label="i18n.settingDeleteEntryHelp">
+															<v-icon color="error">fa-trash</v-icon>
+														</v-btn>
+														<v-btn v-if="!isReadOnly(selected)" :id="'setting-entry-' + entryIdx + '-save'" icon variant="text" size="small" @click="save(selected)" :disabled="!isPendingSave(selected)" :title="i18n.settingSaveHelp" data-aid="config_item_save_entry" :aria-label="i18n.settingSaveHelp">
+															<v-icon color="success">fa-check</v-icon>
+														</v-btn>
+														<v-btn v-if="!isReadOnly(selected)" :id="'setting-entry-' + entryIdx + '-cancel'" icon variant="text" size="small" @click="userCancel()" :disabled="!isPendingSave(selected)" :title="i18n.settingCancelHelp" data-aid="config_item_cancel_entry" :aria-label="i18n.settingCancelHelp">
+															<v-icon color="error">fa-xmark</v-icon>
+														</v-btn>
+													</div>
 												</v-expansion-panel-text>
 											</v-expansion-panel>
 									</v-expansion-panels>

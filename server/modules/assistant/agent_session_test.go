@@ -77,7 +77,7 @@ func sseError(message string) string {
 	w := newSSEEventWriter(log.Log, &buf)
 	w.writeMessageStart("test-model")
 	w.writeContentBlockDelta(0, "text_delta", "partial")
-	w.writeError(message)
+	w.writeError(errors.New(message))
 	w.writeDone()
 	return buf.String()
 }
@@ -482,6 +482,19 @@ func TestRunAgentSession_CreatesTheRequestedSessionId(t *testing.T) {
 	assert.NotNil(t, f.store.session(req.SessionId))
 }
 
+func TestDelegationFailure(t *testing.T) {
+	assert.Equal(t, ErrAgentSessionBusy, delegationFailure(ErrAgentSessionBusy))
+
+	raw := errors.New("dial tcp 10.0.0.5:443: connection refused")
+	wrapped := delegationFailure(raw)
+	assert.ErrorIs(t, wrapped, ErrDelegationFailed)
+	assert.ErrorIs(t, wrapped, raw)
+	assert.Equal(t, ErrDelegationFailed.Error(), web.ConvertErrorToSafeString(wrapped))
+
+	denied := delegationFailure(model.NewUnauthorized("bob", "read", "events"))
+	assert.Equal(t, "ERROR_PERMISSION_DENIED", web.ConvertErrorToSafeString(denied))
+}
+
 func TestRunAgentSession_BusyChildResolvesAsErrorResult(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -501,7 +514,7 @@ func TestRunAgentSession_BusyChildResolvesAsErrorResult(t *testing.T) {
 	results := toolResults(f.store.messages(res.SessionId))
 	require.Len(t, results, 1)
 	assert.True(t, results[0].IsError)
-	assert.Contains(t, results[0].Content[0].Text, ErrAgentSessionBusy.Error())
+	assert.Equal(t, ErrAgentSessionBusy.Error(), results[0].Content[0].Text)
 	assertUnlocked(t, f.ac, res.SessionId)
 }
 
@@ -634,16 +647,23 @@ func TestRunAgentSession_ToolFailureResolvesAsErrorResult(t *testing.T) {
 		{
 			name: "error",
 			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
-				return nil, errors.New("boom")
+				return nil, errors.New("ERROR_ASSISTANT_SEARCH_FAILED: index so-case is read-only")
 			},
-			want: "boom",
+			want: "ERROR_ASSISTANT_SEARCH_FAILED",
+		},
+		{
+			name: "error without a code",
+			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+				return nil, errors.New("dial tcp 10.0.0.5:9200: connection refused")
+			},
+			want: web.GENERIC_ERROR_MESSAGE,
 		},
 		{
 			name: "no result",
 			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
 				return nil, nil
 			},
-			want: "tool returned no result",
+			want: "ERROR_ASSISTANT_TOOL_NO_RESULT",
 		},
 	}
 
@@ -771,8 +791,7 @@ func TestRunAgentSession_FailedChildResolvesAsErrorResult(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Equal(t, "d1", results[0].ToolUseId)
 	assert.True(t, results[0].IsError)
-	assert.Contains(t, results[0].Content[0].Text, "the delegated sub-agent could not complete")
-	assert.Contains(t, results[0].Content[0].Text, "child exploded")
+	assert.Equal(t, ErrDelegationFailed.Error(), results[0].Content[0].Text)
 
 	childMsgs := f.store.messages("child-1")
 	require.Len(t, childMsgs, 2)
@@ -1186,7 +1205,7 @@ func (a *cancelledStreamAdapter) SendMessageStream(ctx context.Context, req *mod
 // The SDK adapters report a cancelled context as an SSE error event; an adapter may
 // instead end its stream cleanly. The cause must surface either way.
 var streamEndings = map[string]func(w *sseEventWriter, cause error){
-	"sse error event": func(w *sseEventWriter, cause error) { w.writeError(cause.Error()); w.writeDone() },
+	"sse error event": func(w *sseEventWriter, cause error) { w.writeError(cause); w.writeDone() },
 	"clean close":     func(w *sseEventWriter, _ error) { w.writeMessageStop(); w.writeDone() },
 }
 

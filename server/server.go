@@ -168,6 +168,15 @@ func (server *Server) CheckAuthorized(ctx context.Context, operation string, tar
 	return err
 }
 
+// Returns the requestor's effective permissions (target/operation) from the loaded RBAC files, sorted; empty when no RBAC module is loaded.
+func (server *Server) GetRequestorPermissions(ctx context.Context) []string {
+	if server.Rolestore == nil {
+		return []string{}
+	}
+
+	return server.Rolestore.GetRequestorPermissions(ctx)
+}
+
 func (server *Server) TryGetUser(ctx context.Context) (*model.User, error) {
 	requestorID := ctx.Value(web.ContextKeyRequestorId).(string)
 	if requestorID == AGENT_ID {

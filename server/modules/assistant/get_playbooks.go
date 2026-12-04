@@ -9,7 +9,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/apex/log"
@@ -149,7 +148,7 @@ func (t *GetPlaybooksTool) Execute(ctx context.Context, srv *server.Server, req 
 				"playbooksCount":    len(playbooks),
 			}).Error("invalid playbook index provided")
 
-			return nil, fmt.Errorf("invalid playbook index %d, detection has %d playbooks", *args.PlaybookIndex, len(playbooks))
+			return nil, errors.New("ERROR_ASSISTANT_INVALID_PLAYBOOK_INDEX")
 		}
 
 		playbooks = playbooks[*args.PlaybookIndex : *args.PlaybookIndex+1]

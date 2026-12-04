@@ -45,10 +45,10 @@
                   <span v-else class="text-disabled">&mdash;</span>
                 </td>
                 <td>
-                  <router-link v-if="attempt.watchable" :to="ctx.buildSessionLink(item.id, attempt.sessionId)" class="no-print" style="text-decoration: none" data-aid="agentmonitor_watch_session" :title="ctx.i18n.agentMonitorWatch" :aria-label="ctx.i18n.agentMonitorWatch">
+                  <router-link v-if="attempt.watchable && ctx.$root.userHasPerm('assistant/read_authored')" :to="ctx.buildSessionLink(item.id, attempt.sessionId)" class="no-print" style="text-decoration: none" data-aid="agentmonitor_watch_session" :title="ctx.i18n.agentMonitorWatch" :aria-label="ctx.i18n.agentMonitorWatch">
                     <v-icon class="mr-2 theme-icon">fa-binoculars</v-icon>
                   </router-link>
-                  <span v-else class="text-disabled">{{ ctx.i18n.agentMonitorNoTranscript }}</span>
+                  <span v-else-if="!attempt.watchable" class="text-disabled">{{ ctx.i18n.agentMonitorNoTranscript }}</span>
                 </td>
               </tr>
             </template>

@@ -13,6 +13,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/config"
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
+	"github.com/security-onion-solutions/securityonion-soc/rbac"
 	servermock "github.com/security-onion-solutions/securityonion-soc/server/mock"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 	"github.com/stretchr/testify/assert"
@@ -293,4 +294,100 @@ func TestInfoHandler_getInfo_AssistantStatus(t *testing.T) {
 	srv.AssistantManager = mockAssistant
 	mockAssistant.EXPECT().Status().Return(model.AssistantStatusFault)
 	assert.Equal(t, model.AssistantStatusFault, getStatus())
+func TestGetRequestorPermissions(tester *testing.T) {
+	requestorPermissions := []string{"cases/read", "events/read"}
+
+	tests := []struct {
+		name      string
+		rolestore bool
+		developer bool
+		expected  []string
+	}{
+		{"rbac module", true, false, requestorPermissions},
+		{"rbac module, developer mode", true, true, requestorPermissions},
+		{"no rbac module", false, false, []string{}},
+		{"no rbac module, developer mode", false, true, []string{}},
+	}
+
+	for _, test := range tests {
+		tester.Run(test.name, func(t *testing.T) {
+			srv := NewServer(&config.ServerConfig{DeveloperEnabled: test.developer}, "")
+			if test.rolestore {
+				srv.Authorizer = &rbac.FakeAuthorizer{Authorized: true}
+				srv.Rolestore = &FakeRolestore{
+					permissions: map[string][]string{"requestor-id": requestorPermissions},
+				}
+			}
+
+			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "requestor-id")
+			assert.Equal(t, test.expected, srv.GetRequestorPermissions(ctx))
+		})
+	}
+}
+
+func newPermissionsInfoTest(t *testing.T) *InfoHandler {
+	ctrl := gomock.NewController(t)
+	mockUserstore := servermock.NewMockUserstore(ctrl)
+	mockUserstore.EXPECT().GetUserById(gomock.Any(), gomock.Any()).Return(&model.User{
+		Id:         "user-1",
+		TotpStatus: "enabled",
+	}, nil).AnyTimes()
+
+	srv := &Server{
+		Host:       web.NewHost("127.0.0.1:0", "", 1000, "1.0", []byte("12345678901234567890123456789012")),
+		Userstore:  mockUserstore,
+		Authorizer: &rbac.FakeAuthorizer{Authorized: true},
+		Rolestore: &FakeRolestore{
+			permissions: map[string][]string{
+				"user-1":        {"cases/read", "config/write"},
+				"user-2":        {"events/read"},
+				"socl_myclient": {"cases/read"},
+			},
+		},
+		Config: &config.ServerConfig{
+			SrvKeyBytes: []byte("12345678901234567890123456789012"),
+		},
+	}
+
+	return &InfoHandler{server: srv}
+}
+
+func requestInfo(h *InfoHandler, requestorId string, exempt bool) *httptest.ResponseRecorder {
+	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, requestorId)
+	ctx = context.WithValue(ctx, web.ContextKeyRequestCSRFExempt, exempt)
+	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
+	req := httptest.NewRequest("GET", "/api/info", nil).WithContext(ctx)
+	w := httptest.NewRecorder()
+	h.getInfo(w, req)
+	return w
+}
+
+func TestInfoHandler_getInfo_Permissions(t *testing.T) {
+	h := newPermissionsInfoTest(t)
+
+	w := requestInfo(h, "user-1", false)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var resp model.Info
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, []string{"cases/read", "config/write"}, resp.Permissions)
+	assert.NotNil(t, resp.Parameters)
+}
+
+func TestInfoHandler_getInfo_PermissionsApiClient(t *testing.T) {
+	h := newPermissionsInfoTest(t)
+
+	w := requestInfo(h, "socl_myclient", true)
+	assert.Equal(t, http.StatusOK, w.Code)
+	var resp model.Info
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, []string{"cases/read"}, resp.Permissions)
+	assert.Nil(t, resp.Parameters)
+}
+
+func TestInfoHandler_getInfo_PermissionsEmpty(t *testing.T) {
+	h := newPermissionsInfoTest(t)
+
+	w := requestInfo(h, "unknown-user", false)
+	assert.Equal(t, http.StatusOK, w.Code)
+	assert.Contains(t, w.Body.String(), `"permissions":[]`)
 }

@@ -208,7 +208,7 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
     tools: [],
   }},
   computed: {
-    // Computed: on a hard refresh the page renders before $root.user loads, and the row's
+    // Computed: the permission list can change on the background info refresh, and the row's
     // Manual Control cell would appear without its header.
     automationHeaders() {
       const headers = [
@@ -232,7 +232,7 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
   },
   watch: {
     '$route': 'reload',
-    // Lazy: automations need config/read.
+    // Lazy: automations need automations/read.
     tab(value) {
       if (value === 'automations') this.loadAutomations();
       else this.stopAutomationLive();
@@ -273,7 +273,7 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
       this.agentic = params.agentic || false;
       this.memoryEnabled = !!params.memoryEnabled;
       this.paramsLoaded = true;
-      if (this.assistantEnabled && (this.agentic || this.memoryEnabled) && this.$root.canReadOnionAi()) {
+      if (this.assistantEnabled && (this.agentic || (this.memoryEnabled && this.canReadMemories())) && this.$root.userHasPerm('assistant/read')) {
         this.applyParams(params);
         this.loadLocalSettings();
         if (!this.agentic) this.tab = 'memories';
@@ -284,7 +284,10 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
     // ?tab=automations&automation=<id> deep-links an automation's editor (used by Agent Monitor).
     applyRouteQuery() {
       const query = (this.$route || {}).query || {};
-      if (query.tab && this.agentic) this.tab = query.tab;
+      if (!query.tab || !this.agentic) return;
+      if (query.tab === 'automations' && !this.$root.userHasPerm('automations/read')) return;
+      if (query.tab === 'memories' && !this.canReadMemories()) return;
+      this.tab = query.tab;
     },
     openRouteAutomation() {
       const query = (this.$route || {}).query || {};
@@ -622,17 +625,23 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
       return ok;
     },
 
+    // Saving an agent or skill reads the stored setting first, so edits need config/read too.
     canEditConfig() {
-      return this.$root.isUserAdmin();
+      return this.$root.userHasPerm('config/write') && this.$root.userHasPerm('config/read');
+    },
+    canReadMemories() {
+      return this.$root.userHasPerm('memory/read_authored') || this.$root.userHasPerm('memory/read_global') || this.$root.userHasPerm('memory/read_all');
     },
     canEditMemory(mem) {
-      if (this.$root.canWriteAllMemories()) return true;
-      return mem.scope !== 'global' && mem.targetUserId === this.$root.user?.id && this.$root.canWriteOwnMemories();
+      if (mem.scope === 'global') return this.$root.userHasPerm('memory/write_global');
+      if (mem.targetUserId === this.$root.user?.id) return this.$root.userHasPerm('memory/write_self');
+      return this.$root.userHasPerm('memory/write_all');
     },
-    // A global memory keeps its option so a read-only view still shows its scope.
+    // The current scope stays so a read-only view still shows it.
     memoryScopeItems(mem) {
-      if (this.$root.canWriteAllMemories() || mem.scope === 'global') return this.scopeItems;
-      return this.scopeItems.filter(item => item.value !== 'global');
+      return this.scopeItems.filter(item => item.value === mem.scope
+        || (item.value === 'user' && this.$root.userHasPerm('memory/write_self'))
+        || (item.value === 'global' && this.$root.userHasPerm('memory/write_global')));
     },
     // Disabling the last enabled orchestrator would leave the grid with no entry
     // point for agentic chat; the backend refuses it too.
@@ -944,7 +953,8 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
       }
     },
     showAddMemory() {
-      this.newMemory = { memoryText: '', scope: 'user', targetUserId: '' };
+      const scope = this.$root.userHasPerm('memory/write_self') ? 'user' : 'global';
+      this.newMemory = { memoryText: '', scope, targetUserId: '' };
       this.createMemoryDialog = true;
     },
     async saveNewMemory() {

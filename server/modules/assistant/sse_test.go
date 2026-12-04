@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -108,18 +109,18 @@ func TestSSEEventWriter_SingleEvents(t *testing.T) {
 			expected: `data: [DONE]`,
 		},
 		{
-			name: "writeError",
+			name: "writeError keeps only the error code",
 			writeOp: func(w *sseEventWriter) error {
-				return w.writeError("Something went wrong")
+				return w.writeError(errors.New("ERROR_ASSISTANT_REQUEST_TOO_LARGE: 210000 tokens"))
 			},
-			expected: `data: {"type":"error","error":{"type":"error","message":"Something went wrong"}}` + "\n\n",
+			expected: `data: {"type":"error","error":{"type":"error","message":"ERROR_ASSISTANT_REQUEST_TOO_LARGE"}}` + "\n\n",
 		},
 		{
-			name: "writeError with special characters",
+			name: "writeError hides an error without a code",
 			writeOp: func(w *sseEventWriter) error {
-				return w.writeError(`Error: "API" failed\nLine 2`)
+				return w.writeError(errors.New(`POST "https://api.example.com/v1": 401 invalid key`))
 			},
-			expected: `data: {"type":"error","error":{"type":"error","message":"Error: \"API\" failed\\nLine 2"}}` + "\n\n",
+			expected: `data: {"type":"error","error":{"type":"error","message":"The request could not be processed."}}` + "\n\n",
 		},
 	}
 
@@ -748,7 +749,7 @@ func TestStreamProcessorMidStreamError(t *testing.T) {
 
 	output := buf.String()
 	assert.Contains(t, output, `"type":"error"`)
-	assert.Contains(t, output, `"message":"connection lost"`)
+	assert.Contains(t, output, `"message":"The request could not be processed."`)
 	assert.Contains(t, output, `data: [DONE]`)
 }
 
@@ -923,7 +924,7 @@ func TestHandleStreamErrorFirstSend(t *testing.T) {
 	assert.NoError(t, err)
 	body := string(bodyBytes)
 	assert.Contains(t, body, `"type":"error"`)
-	assert.Contains(t, body, `"message":"connection failed"`)
+	assert.Contains(t, body, `"message":"The request could not be processed."`)
 	assert.Contains(t, body, `data: [DONE]`)
 
 	// Buffer should be empty since the error was written to the fabricated response,
@@ -944,7 +945,7 @@ func TestHandleStreamErrorSubsequent(t *testing.T) {
 	// Buffer should have error event and done
 	output := buf.String()
 	assert.Contains(t, output, `"type":"error"`)
-	assert.Contains(t, output, `"message":"stream interrupted"`)
+	assert.Contains(t, output, `"message":"The request could not be processed."`)
 	assert.Contains(t, output, `data: [DONE]`)
 }
 

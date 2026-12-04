@@ -90,13 +90,27 @@ describe('notifications.js', () => {
     });
   });
 
-  describe('deepLinkTitle', () => {
-    it('names the emoji links the server sends, and leaves other labels as-is', () => {
-      expect(app.deepLinkTitle('🔔')).toBe('AI Investigation');
-      expect(app.deepLinkTitle('💬')).toBe('Open in Onion AI');
-      expect(app.deepLinkTitle('🌐')).toBe('View');
-      expect(app.deepLinkTitle('⬇')).toBe('Download');
-      expect(app.deepLinkTitle('SOC')).toBe('SOC');
+  describe('deepLinkLabel', () => {
+    it('localizes the server link labels', () => {
+      expect(app.deepLinkLabel('aiInvestigation')).toBe('AI Investigation');
+      expect(app.deepLinkLabel('openInOnionAi')).toBe('Open in Onion AI');
+      expect(app.deepLinkLabel('view')).toBe('View');
+      expect(app.deepLinkLabel('download')).toBe('Download');
+      expect(app.deepLinkLabel('grid')).toBe('View');
+    });
+
+    it('localizes the labels older notifications stored', () => {
+      expect(app.deepLinkLabel('🔔')).toBe('AI Investigation');
+      expect(app.deepLinkLabel('💬')).toBe('Open in Onion AI');
+      expect(app.deepLinkLabel('🌐')).toBe('View');
+      expect(app.deepLinkLabel('⬇')).toBe('Download');
+      expect(app.deepLinkLabel('SOC')).toBe('View');
+    });
+
+    it('leaves other labels as-is', () => {
+      expect(app.deepLinkLabel('View alert')).toBe('View alert');
+      expect(app.deepLinkLabel('delete')).toBe('delete');
+      expect(app.deepLinkLabel('constructor')).toBe('constructor');
     });
   });
 

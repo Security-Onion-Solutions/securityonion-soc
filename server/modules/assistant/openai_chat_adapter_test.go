@@ -14,6 +14,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/detections"
+	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
 	"github.com/openai/openai-go/v3"
@@ -1407,7 +1408,7 @@ func TestOpenAIChatAdapter_SendMessageStream(t *testing.T) {
 				{
 					eventType: "error",
 					validate: func(t *testing.T, e map[string]interface{}) {
-						assert.Equal(t, "context canceled", e["error"].(map[string]interface{})["message"])
+						assert.Equal(t, web.GENERIC_ERROR_MESSAGE, e["error"].(map[string]interface{})["message"])
 					},
 				},
 				{eventType: "[DONE]"},

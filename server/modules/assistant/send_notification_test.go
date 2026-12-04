@@ -99,7 +99,7 @@ func TestSendNotificationTool_Execute(t *testing.T) {
 				"confirmed": "true",
 				"ctx":       `{"a":1}`,
 			},
-			expectedLinks:    map[string]string{"View alert": "/#/alerts?q=_id:abc"},
+			expectedLinks:    map[string]string{"🔗 View alert": "/#/alerts?q=_id:abc"},
 			expectedSeverity: model.NotificationSeverityInfo,
 		},
 		{
@@ -297,7 +297,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 		{SessionId: "root", Type: alertTriageKindName, EntityId: "abc-123"},
 		{SessionId: "child", ParentSessionId: "root"},
 	}
-	alertLink := map[string]string{alertLinkLabel: triageAlertLink("abc-123")}
+	alertLink := map[string]string{model.NotificationLinkAiInvestigation: triageAlertLink("abc-123")}
 
 	testCases := []struct {
 		name          string
@@ -316,7 +316,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:        `{"title": "T", "summary": "S", "share_chat": true}`,
 			sessions:      tree(),
 			expectToggle:  []string{"root", "child", "grand"},
-			expectedLinks: map[string]string{chatLinkLabel: "/#/assistant/root"},
+			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 			sharedNote:    true,
 		},
 		{
@@ -325,7 +325,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:        `{"title": "T", "summary": "S", "share_chat": true}`,
 			sessions:      tree(),
 			expectToggle:  []string{"root", "child", "grand"},
-			expectedLinks: map[string]string{chatLinkLabel: "/#/assistant/root"},
+			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 			sharedNote:    true,
 		},
 		{
@@ -333,19 +333,42 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			sessionId:     "child",
 			params:        `{"title": "T", "summary": "S", "share_chat": true}`,
 			sessions:      tree(model.SessionTagShared),
-			expectedLinks: map[string]string{chatLinkLabel: "/#/assistant/root"},
+			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 		},
 		{
-			name:         "model cannot replace the chat link but keeps its own",
+			name:         "model cannot replace the chat link",
 			sessionId:    "root",
-			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"💬": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
+			params:       `{"title": "T", "summary": "S", "share_chat": true, "links": {"openInOnionAi": "https://evil.example", "View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:     tree(),
 			expectToggle: []string{"root", "child", "grand"},
 			expectedLinks: map[string]string{
-				chatLinkLabel: "/#/assistant/root",
-				"View alert":  "/#/alerts?q=_id:abc",
+				model.NotificationLinkOpenInOnionAi: "/#/assistant/root",
+				"🔗 openInOnionAi":                   "https://evil.example",
+				"🔗 View alert":                      "/#/alerts?q=_id:abc",
 			},
 			sharedNote: true,
+		},
+		{
+			name:      "model links labeled like server buttons are prefixed",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"view": "/#/case/1", "💬": "/#/case/2", "Ｖｉｅｗ": "/#/case/3", "Vіew": "/#/case/4"}}`,
+			sessions:  tree(),
+			expectedLinks: map[string]string{
+				"🔗 view": "/#/case/1",
+				"🔗 💬":    "/#/case/2",
+				"🔗 Ｖｉｅｗ": "/#/case/3",
+				"🔗 Vіew": "/#/case/4",
+			},
+		},
+		{
+			name:      "a label that already has the prefix gets another, so no link is lost",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"Case": "/#/case/1", "🔗 Case": "/#/case/2"}}`,
+			sessions:  tree(),
+			expectedLinks: map[string]string{
+				"🔗 Case":   "/#/case/1",
+				"🔗 🔗 Case": "/#/case/2",
+			},
 		},
 		{
 			name:          "share failure still sends the notification",
@@ -354,14 +377,14 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			sessions:      tree(),
 			toggleErr:     assert.AnError,
 			expectToggle:  []string{"root", "child", "grand"},
-			expectedLinks: map[string]string{chatLinkLabel: "/#/assistant/root"},
+			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 		},
 		{
 			name:          "lookup failure falls back to the given session",
 			sessionId:     "child",
 			params:        `{"title": "T", "summary": "S", "share_chat": true}`,
 			getErr:        assert.AnError,
-			expectedLinks: map[string]string{chatLinkLabel: "/#/assistant/child"},
+			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/child"},
 		},
 		{
 			name:      "chat stays private and unlinked unless share_chat is set",
@@ -369,7 +392,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:    `{"title": "T", "summary": "S", "links": {"View alert": "/#/alerts?q=_id:abc"}}`,
 			sessions:  tree(),
 			expectedLinks: map[string]string{
-				"View alert": "/#/alerts?q=_id:abc",
+				"🔗 View alert": "/#/alerts?q=_id:abc",
 			},
 		},
 		{
@@ -389,11 +412,14 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			sharedNote:    true,
 		},
 		{
-			name:          "model cannot replace the alert link",
-			sessionId:     "root",
-			params:        `{"title": "T", "summary": "S", "links": {"🔔": "https://evil.example"}}`,
-			sessions:      triageTree,
-			expectedLinks: alertLink,
+			name:      "model cannot replace the alert link",
+			sessionId: "root",
+			params:    `{"title": "T", "summary": "S", "links": {"🔔": "https://evil.example"}}`,
+			sessions:  triageTree,
+			expectedLinks: map[string]string{
+				model.NotificationLinkAiInvestigation: alertLink[model.NotificationLinkAiInvestigation],
+				"🔗 🔔":                                 "https://evil.example",
+			},
 		},
 		{
 			name:      "alert triage drops model links to the same alert but keeps others",
@@ -401,8 +427,8 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:    `{"title": "T", "summary": "S", "links": {"View alert": "/#/alerts?q=_id:abc-123", "Encoded": "/#/hunt?q=_id%3A%22abc-123%22", "Rule": "/#/detections?q=rule"}}`,
 			sessions:  triageTree,
 			expectedLinks: map[string]string{
-				alertLinkLabel: alertLink[alertLinkLabel],
-				"Rule":         "/#/detections?q=rule",
+				model.NotificationLinkAiInvestigation: alertLink[model.NotificationLinkAiInvestigation],
+				"🔗 Rule":                              "/#/detections?q=rule",
 			},
 		},
 		{
@@ -418,7 +444,7 @@ func TestSendNotificationTool_Execute_SharesAndLinksChat(t *testing.T) {
 			params:        `{"title": "T", "summary": "S", "share_chat": true, "destinations": ["ir-slack"]}`,
 			sessions:      tree(),
 			expectToggle:  []string{"root", "child", "grand"},
-			expectedLinks: map[string]string{chatLinkLabel: "/#/assistant/root"},
+			expectedLinks: map[string]string{model.NotificationLinkOpenInOnionAi: "/#/assistant/root"},
 			sharedNote:    true,
 		},
 		{
@@ -679,6 +705,17 @@ func TestSendNotificationTool_Execute_TargetedResults(t *testing.T) {
 			})
 		}
 	}
+}
+
+func TestSendNotificationTool_Execute_TargetedSendPrefixesModelLinks(t *testing.T) {
+	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user-id")
+	params := `{"title": "T", "summary": "S", "destinations": ["ir-slack"], "links": {"download": "/api/stream/1005?ext=pcap", "View alert": "/#/alerts"}}`
+	result, err, fakeNotifier := runTargetedSend(t, ctx, params, map[string]server.FakeSendResult{"ir-slack": {Count: 1}}, nil)
+
+	require.NoError(t, err)
+	require.Len(t, fakeNotifier.InputPayloads, 1)
+	assert.Equal(t, map[string]string{"🔗 download": "/api/stream/1005?ext=pcap", "🔗 View alert": "/#/alerts"}, fakeNotifier.InputPayloads[0].Links)
+	assert.Contains(t, result.Result, "Sent to 1 of 1: IR Slack (ir-slack).")
 }
 
 func TestSendNotificationTool_Execute_BroadcastFailureHidesDriverText(t *testing.T) {

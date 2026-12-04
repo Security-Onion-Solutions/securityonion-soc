@@ -8,6 +8,10 @@ package staticrbac
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
@@ -327,4 +331,160 @@ func TestSubgridPermissionsWithRealRbacFiles(tester *testing.T) {
 			}
 		})
 	}
+}
+
+func prepareRealRbacTest(tester *testing.T, extraRoleFiles ...string) *StaticRbacAuthorizer {
+	auth := NewStaticRbacAuthorizer(server.NewFakeAuthorizedServer(nil))
+	roleFiles := append([]string{"../../../rbac/permissions", "../../../rbac/roles"}, extraRoleFiles...)
+	err := auth.Init([]string{}, roleFiles, DEFAULT_SCAN_INTERVAL_MS, "")
+	assert.NoError(tester, err)
+	return auth
+}
+
+func writeCustomRoleFile(tester *testing.T) string {
+	path := filepath.Join(tester.TempDir(), "custom_roles")
+	err := os.WriteFile(path, []byte("config/write: config-writer\nassistant-user: config-writer\n"), 0600)
+	assert.NoError(tester, err)
+	return path
+}
+
+func requestorContext(id string) context.Context {
+	return context.WithValue(context.Background(), web.ContextKeyRequestorId, id)
+}
+
+func TestGetRequestorPermissions_RealRbacFiles(tester *testing.T) {
+	auth := prepareRealRbacTest(tester)
+	auth.UpdateUserMap(map[string][]string{
+		"super-id":   {"superuser"},
+		"analyst-id": {"analyst"},
+		"multi-id":   {"auditor", "analyst"},
+	})
+
+	superPerms := auth.GetRequestorPermissions(requestorContext("super-id"))
+	assert.Contains(tester, superPerms, "config/write")
+	assert.Contains(tester, superPerms, "memory/write_global")
+	assert.NotContains(tester, superPerms, "config-admin")
+
+	analystPerms := auth.GetRequestorPermissions(requestorContext("analyst-id"))
+	assert.Contains(tester, analystPerms, "automations/read")
+	assert.Contains(tester, analystPerms, "memory/write_self")
+	assert.NotContains(tester, analystPerms, "config/write")
+	assert.NotContains(tester, analystPerms, "memory/write_all")
+
+	multiPerms := auth.GetRequestorPermissions(requestorContext("multi-id"))
+	assert.True(tester, slices.IsSorted(multiPerms))
+	assert.Equal(tester, slices.Compact(slices.Clone(multiPerms)), multiPerms)
+	assert.Subset(tester, multiPerms, analystPerms)
+	assert.Contains(tester, multiPerms, "memory/read_all")
+	assert.Equal(tester, []string{"auditor", "analyst"}, auth.userMap["multi-id"])
+}
+
+func TestGetRequestorPermissions_ApiClient(tester *testing.T) {
+	auth := prepareRealRbacTest(tester)
+	auth.UpdateUserMap(map[string][]string{
+		"socl_myclient": {"events/read", "cases/read"},
+	})
+
+	perms := auth.GetRequestorPermissions(requestorContext("socl_myclient"))
+	assert.Equal(tester, []string{"cases/read", "events/read"}, perms)
+}
+
+func TestGetRequestorPermissions_UnknownRequestor(tester *testing.T) {
+	auth := prepareRealRbacTest(tester)
+
+	perms := auth.GetRequestorPermissions(requestorContext("unknown-id"))
+	assert.NotNil(tester, perms)
+	assert.Empty(tester, perms)
+
+	perms = auth.GetRequestorPermissions(context.Background())
+	assert.NotNil(tester, perms)
+	assert.Empty(tester, perms)
+}
+
+func TestGetRequestorPermissions_Cycle(tester *testing.T) {
+	auth := NewStaticRbacAuthorizer(server.NewFakeAuthorizedServer(nil))
+	auth.UpdateRoleMap(map[string][]string{
+		"role-a": {"role-b", "cakes/bake"},
+		"role-b": {"role-a", "pies/bake"},
+	})
+	auth.UpdateUserMap(map[string][]string{
+		"baker-id": {"role-a"},
+	})
+
+	perms := auth.GetRequestorPermissions(requestorContext("baker-id"))
+	assert.Equal(tester, []string{"cakes/bake", "pies/bake"}, perms)
+}
+
+func TestGetRequestorPermissions_CustomRoleFile(tester *testing.T) {
+	auth := prepareRealRbacTest(tester, writeCustomRoleFile(tester))
+	auth.UpdateUserMap(map[string][]string{
+		"writer-id": {"config-writer"},
+	})
+
+	perms := auth.GetRequestorPermissions(requestorContext("writer-id"))
+	assert.Contains(tester, perms, "config/write")
+	assert.Contains(tester, perms, "assistant/write_authored")
+	assert.NotContains(tester, perms, "config/read")
+}
+
+func TestGetRequestorPermissions_MatchesCheckAuthorized(tester *testing.T) {
+	auth := prepareRealRbacTest(tester, writeCustomRoleFile(tester))
+
+	allPermissions := make(map[string]bool)
+	roles := make(map[string]bool)
+	for subject, grants := range auth.roleMap {
+		for _, entry := range append(grants, subject) {
+			if strings.Contains(entry, "/") {
+				allPermissions[entry] = true
+			} else {
+				roles[entry] = true
+			}
+		}
+	}
+
+	userMap := make(map[string][]string)
+	for role := range roles {
+		userMap["user-"+role] = []string{role}
+	}
+	auth.UpdateUserMap(userMap)
+
+	for role := range roles {
+		tester.Run("role="+role, func(t *testing.T) {
+			userId := "user-" + role
+			resolved := auth.GetRequestorPermissions(requestorContext(userId))
+			for permission := range allPermissions {
+				pieces := strings.SplitN(permission, "/", 2)
+				err := auth.CheckUserOperationAuthorized(userId, pieces[1], pieces[0])
+				assert.Equal(t, err == nil, slices.Contains(resolved, permission), "permission=%s", permission)
+			}
+		})
+	}
+}
+
+func TestGetRequestorPermissions_OnlyRequestor(tester *testing.T) {
+	auth := NewStaticRbacAuthorizer(server.NewFakeAuthorizedServer(nil))
+	auth.UpdateRoleMap(map[string][]string{
+		"clerk": {"register/operates"},
+		"baker": {"cakes/bake"},
+	})
+	auth.UpdateUserMap(map[string][]string{
+		"clerk-id": {"clerk"},
+		"baker-id": {"baker"},
+	})
+
+	assert.Equal(tester, []string{"register/operates"}, auth.GetRequestorPermissions(requestorContext("clerk-id")))
+	assert.Equal(tester, []string{"cakes/bake"}, auth.GetRequestorPermissions(requestorContext("baker-id")))
+	assert.Empty(tester, auth.GetRequestorPermissions(context.Background()))
+}
+
+func TestGetRequestorPermissions_IgnoresDefaultRole(tester *testing.T) {
+	auth := NewStaticRbacAuthorizer(server.NewFakeAuthorizedServer(nil))
+	err := auth.Init([]string{}, []string{"../../../rbac/permissions", "../../../rbac/roles"}, DEFAULT_SCAN_INTERVAL_MS, "analyst")
+	assert.NoError(tester, err)
+	auth.UpdateUserMap(map[string][]string{})
+
+	perms := auth.GetRequestorPermissions(requestorContext("new-user-id"))
+	assert.NotNil(tester, perms)
+	assert.Empty(tester, perms)
+	assert.NotContains(tester, auth.userMap, "new-user-id")
 }

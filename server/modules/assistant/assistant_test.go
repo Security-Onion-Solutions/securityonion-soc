@@ -1310,7 +1310,7 @@ func TestAssistantCoordinator_ToolInSession(t *testing.T) {
 				tr := cr.Messages[len(cr.Messages)-1]
 				assert.True(t, tr.ContentBlocks[0].ToolResult.IsError)
 				assert.Equal(t, "error", tr.ContentBlocks[0].ToolResult.Status)
-				assert.Equal(t, "boom", tr.ContentBlocks[0].ToolResult.Content[0].Text)
+				assert.Equal(t, web.GENERIC_ERROR_MESSAGE, tr.ContentBlocks[0].ToolResult.Content[0].Text)
 			},
 			checkSaves: func(t *testing.T, mockAssistantstore *servermock.MockAssistantstore) {
 				mockAssistantstore.EXPECT().SaveChat(gomock.Any(), gomock.Any()).Return(nil).Times(2)
@@ -4382,13 +4382,16 @@ func TestBuildToolResultMessage_NilResultNoError(t *testing.T) {
 }
 
 func TestBuildToolResultMessage_Error(t *testing.T) {
-	msg := buildToolResultMessage("tooluse-2", nil, errors.New("boom"))
+	msg := buildToolResultMessage("tooluse-2", nil, errors.New("ERROR_ASSISTANT_SEARCH_FAILED: index so-case is read-only"))
 
 	tr := msg.ContentBlocks[0].ToolResult
 	assert.NotNil(t, tr)
 	assert.True(t, tr.IsError)
 	assert.Equal(t, "error", tr.Status)
-	assert.Equal(t, "boom", tr.Content[0].Text)
+	assert.Equal(t, "ERROR_ASSISTANT_SEARCH_FAILED", tr.Content[0].Text)
+
+	msg = buildToolResultMessage("tooluse-2", nil, errors.New("dial tcp 10.0.0.5:9200: connection refused"))
+	assert.Equal(t, web.GENERIC_ERROR_MESSAGE, msg.ContentBlocks[0].ToolResult.Content[0].Text)
 }
 
 func TestBuildToolResultMessage_Result(t *testing.T) {

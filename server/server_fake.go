@@ -17,6 +17,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/config"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/rbac"
+	"github.com/security-onion-solutions/securityonion-soc/web"
 )
 
 type FakeUserstore struct {
@@ -41,7 +42,8 @@ func (impl *FakeUserstore) ValidateSession(ctx context.Context, req *http.Reques
 }
 
 type FakeRolestore struct {
-	roleMap map[string][]string
+	roleMap     map[string][]string
+	permissions map[string][]string
 }
 
 func (impl *FakeRolestore) Reload() {
@@ -53,6 +55,14 @@ func (impl *FakeRolestore) GetAssignments(ctx context.Context) (map[string][]str
 
 func (impl *FakeRolestore) GetRolesForAuthId(ctx context.Context, id string) (error, []string) {
 	return nil, impl.roleMap[id]
+}
+
+func (impl *FakeRolestore) GetRequestorPermissions(ctx context.Context) []string {
+	requestorId, _ := ctx.Value(web.ContextKeyRequestorId).(string)
+	if permissions, ok := impl.permissions[requestorId]; ok {
+		return permissions
+	}
+	return []string{}
 }
 
 func (impl *FakeRolestore) GetRoles(ctx context.Context) []string {

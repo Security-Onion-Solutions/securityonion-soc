@@ -117,6 +117,7 @@ func (h *InfoHandler) getInfo(w http.ResponseWriter, r *http.Request) {
 		Parameters:                 params,
 		ElasticVersion:             os.Getenv("ELASTIC_VERSION"),
 		UserId:                     userId,
+		Permissions:                h.server.GetRequestorPermissions(r.Context()),
 		Timezones:                  h.timezones,
 		SrvToken:                   srvToken,
 		ForceUserOtp:               forceUserOtp,

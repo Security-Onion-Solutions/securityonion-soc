@@ -64,6 +64,8 @@ var (
 	ErrUnauthorizedMemory = errors.New("ERROR_MEMORY_UNAUTHORIZED")
 	// Another driver already holds the session a headless run was asked to create.
 	ErrAgentSessionBusy = errors.New("ERROR_AGENT_SESSION_BUSY")
+	// A delegated sub-agent failed without a code of its own.
+	ErrDelegationFailed = errors.New("ERROR_ASSISTANT_DELEGATION_FAILED")
 	// The model stopped sending for longer than agentStreamIdleTimeout.
 	ErrAgentTurnStalled = errors.New("ERROR_AGENT_TURN_STALLED")
 	// The model turn ran longer than automationTurnTimeout, streaming or not.
@@ -2709,7 +2711,7 @@ func (ac *AssistantCoordinator) startDelegation(ctx context.Context, toolReq *mo
 // of the tool_result SSE event), updating the delegate card to "error" live as well
 // as in storage. No delegation_start was emitted, so no resolved marker is needed.
 func (ac *AssistantCoordinator) resolveFailedDelegation(ctx context.Context, toolReq *model.ToolRequest, cause error) (*model.StreamedTurn, error) {
-	toolMsg := buildToolResultMessage(toolReq.ToolUseId, nil, fmt.Errorf("the delegated sub-agent could not be started: %w", cause))
+	toolMsg := buildToolResultMessage(toolReq.ToolUseId, nil, delegationFailure(cause))
 
 	parentSess := ac.loadTurnSession(ctx, toolReq.SessionId)
 	parentModel := modelForSession(parentSess, toolReq.Model)
@@ -3011,8 +3013,10 @@ func buildToolResultMessage(toolUseId string, result *model.ToolResponse, toolEr
 			ToolUseId: toolUseId,
 			Status:    "error",
 			IsError:   true,
+			// The result is stored, shown to users, and sent to the model provider, so it gets
+			// only the error code; the caller logs the full error.
 			Content: []model.ToolResultContent{
-				{Text: toolErr.Error()},
+				{Text: web.ConvertErrorToSafeString(toolErr)},
 			},
 		}
 	} else {

@@ -16,6 +16,9 @@ require('./agentmonitor.js');
 let comp;
 let originalConsole;
 
+// The permissions this page checks, as the default analyst role holds them.
+const ANALYST_PERMISSIONS = ['assistant/read', 'assistant/read_authored', 'assistant/write_authored', 'automations/read', 'events/read', 'memory/read_authored', 'memory/write_self'];
+
 const agenticParams = () => ({ enabled: true, agentic: true, agentMapping: { Investigator: 'claude-sonnet@soai' } });
 
 const TRIAGE_ID = 'a1d3f5b7-9c2e-4e68-8b4a-6f0c2d9e7b13';
@@ -172,6 +175,7 @@ beforeEach(() => {
 
   comp.$root.isLicensed = jest.fn().mockReturnValue(true);
   comp.$root.user = { id: 'analyst-1', roles: ['analyst'] };
+  comp.$root.permissions = ANALYST_PERMISSIONS;
   comp.$root.showError = jest.fn();
   comp.$root.startLoading = jest.fn();
   comp.$root.stopLoading = jest.fn();
@@ -449,6 +453,20 @@ test('a link to another run while the page is open searches again from page one'
   expect(comp.expandedRuns).toEqual([]);
 });
 
+test('without events/read, a link to a run finds it but does not open it', async () => {
+  await load();
+  comp.expandedRuns = [];
+  comp.loadRunItems = jest.fn();
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'events/read');
+  comp.pendingRunId = 'run-1';
+
+  comp.openPendingRun();
+
+  expect(comp.pendingRunId).toBe('');
+  expect(comp.expandedRuns).toEqual([]);
+  expect(comp.loadRunItems).not.toHaveBeenCalled();
+});
+
 test('the automation filter lists every automation after All', async () => {
   await load();
 
@@ -581,6 +599,16 @@ test('a session that is gone or not readable reaches the not-found view without 
   expect(comp.watchedTranscript()).toBeNull();
   expect(comp.watchedIsLive()).toBe(false);
   expect(comp.$root.showError).not.toHaveBeenCalled();
+});
+
+test('without assistant/read_authored, no transcript is requested', async () => {
+  const get = serve();
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'assistant/read_authored');
+
+  await comp.loadTranscript('s-ps');
+
+  expect(get).not.toHaveBeenCalled();
+  expect(comp.transcriptLoading).toBe(false);
 });
 
 test('any other transcript failure is reported', async () => {
@@ -758,9 +786,8 @@ test('the details tab lists the work item as key/value rows', async () => {
   expect(rows.find(r => r.key === comp.i18n.agentMonitorGroup).value).toBe('—');
 });
 
-test('for an admin, the automation row links to that automation in Agent Studio', async () => {
+test('with assistant/read, the automation row links to that automation in Agent Studio', async () => {
   await load();
-  comp.$root.user = { id: 'admin-1', roles: ['superuser'] };
 
   for (const item of [itemById('item-ps'), itemById('item-mimi')]) {
     const row = comp.itemDetails(item).find(r => r.key === comp.i18n.agentMonitorAutomation);
@@ -768,22 +795,28 @@ test('for an admin, the automation row links to that automation in Agent Studio'
   }
   expect(comp.automationConfigLink({})).toBeNull();
 
-  // Agent Studio stays admin-only.
-  comp.$root.user = { id: 'analyst-1', roles: ['analyst'] };
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'assistant/read');
   expect(comp.automationConfigLink(itemById('item-ps'))).toBeNull();
 });
 
 test('anyone with automations/read sees the page; anyone else loads nothing', () => {
-  for (const roles of [['analyst'], ['auditor'], ['superuser']]) {
-    comp.$root.user = { id: 'u', roles };
-    expect(comp.$root.canReadAutomations()).toBe(true, roles[0]);
-  }
+  comp.loadData = jest.fn();
+  comp.initAssistant(agenticParams());
+  expect(comp.loadData).toHaveBeenCalled();
 
-  comp.$root.user = { id: 'u', roles: ['limited-analyst'] };
-  expect(comp.$root.canReadAutomations()).toBe(false);
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'automations/read');
   comp.loadData = jest.fn();
   comp.initAssistant(agenticParams());
   expect(comp.loadData).not.toHaveBeenCalled();
+});
+
+test('the config links need both config/read and config/write', () => {
+  comp.$root.permissions = ['config/read', 'config/write'];
+  expect(comp.canOpenConfigEntry()).toBe(true);
+  comp.$root.permissions = ['config/write'];
+  expect(comp.canOpenConfigEntry()).toBe(false);
+  comp.$root.permissions = ['config/read'];
+  expect(comp.canOpenConfigEntry()).toBe(false);
 });
 
 test('the key/value tabs follow the item, with result only once there is one', async () => {
@@ -1135,9 +1168,9 @@ describe('run strip and stop', () => {
     expect(comp.runCardSubtitle(run(extra))).toBe(expected);
   });
 
-  test('Stop shows only for admins, and is never disabled', () => {
-    expect(tmpl).toMatch(/<v-btn v-if="\$root\.isUserAdmin\(\)"[^>]*data-aid="'agentmonitor_run_stop_' \+ run\.id"/);
-    const button = tmpl.match(/<v-btn v-if="\$root\.isUserAdmin\(\)"[^>]*openStopRun[^>]*>/)[0];
+  test('Stop shows only with config/write, and is never disabled', () => {
+    expect(tmpl).toMatch(/<v-btn v-if="\$root\.userHasPerm\('config\/write'\)"[^>]*data-aid="'agentmonitor_run_stop_' \+ run\.id"/);
+    const button = tmpl.match(/<v-btn v-if="\$root\.userHasPerm\('config\/write'\)"[^>]*openStopRun[^>]*>/)[0];
     expect(button).toContain(':aria-disabled="stopPending[run.id]');
     expect(button).not.toMatch(/\s:disabled=/);
   });

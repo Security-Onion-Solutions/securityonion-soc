@@ -78,6 +78,7 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 		noAdmin       bool
 		unauthorized  bool
 		expectedError bool
+		expectedCode  string
 		assertResult  func(t *testing.T, result *model.ToolResponse, store *server.MemConfigStore)
 	}{
 		{
@@ -128,6 +129,7 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 			name:          "clear the shipped example slot",
 			params:        `{"content": "", "filename": "generic_report1.md"}`,
 			expectedError: true,
+			expectedCode:  "ERROR_ASSISTANT_REPORT_EXAMPLE_NOT_CLEARABLE",
 		},
 		{
 			name:   "clear an already empty slot",
@@ -164,11 +166,20 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 				return s
 			},
 			expectedError: true,
+			expectedCode:  "ERROR_ASSISTANT_ALL_REPORT_SLOTS_IN_USE",
 		},
 		{
-			name:          "invalid template",
-			params:        `{"content": "Just a title\n===\nno query directive"}`,
-			expectedError: true,
+			name:   "invalid template",
+			params: `{"content": "Just a title\n===\nno query directive"}`,
+			assertResult: func(t *testing.T, result *model.ToolResponse, store *server.MemConfigStore) {
+				msg := result.Result.(string)
+				assert.True(t, strings.HasPrefix(msg, "Template not saved: "))
+				assert.Contains(t, msg, "must define at least one")
+				assert.NotContains(t, msg, "ERROR_")
+
+				settings, _ := store.GetSettings(context.Background(), false)
+				assert.Empty(t, settingByIDSuffix(settings, "generic_report2__md").Value)
+			},
 		},
 		{
 			name:          "invalid params",
@@ -240,6 +251,9 @@ func TestUpdateCustomReportTool_Execute(t *testing.T) {
 
 			if tc.expectedError {
 				assert.Error(t, err)
+				if tc.expectedCode != "" {
+					assert.EqualError(t, err, tc.expectedCode)
+				}
 				return
 			}
 
@@ -282,9 +296,7 @@ func TestFindCustomSlotByName(t *testing.T) {
 	assert.Equal(t, 2, found.Slot)
 
 	_, err = findCustomSlotByName(custom, "nope.md")
-	assert.Error(t, err)
-	assert.Contains(t, err.Error(), "generic_report1.md")
-	assert.Contains(t, err.Error(), "generic_report2.md")
+	assert.EqualError(t, err, "ERROR_ASSISTANT_REPORT_NOT_FOUND")
 }
 
 func TestSelectReportSlot(t *testing.T) {

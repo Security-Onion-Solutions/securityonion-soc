@@ -26,12 +26,8 @@ import (
 	"github.com/google/uuid"
 )
 
-// Emoji rather than text, like the PCAP job links, so the labels need no translation and read
-// the same in SOC and in every other destination.
-const chatLinkLabel = "💬"
-
-// Temporary: remove once deterministic automation actions send triage notifications.
-const alertLinkLabel = "🔔"
+// Marks every link the model adds; no server label contains it.
+const modelLinkPrefix = "🔗 "
 
 // Temporary: remove once deterministic automation actions send triage notifications.
 // The Alerts page measures a relative range from when the link is opened, not when it was
@@ -131,7 +127,7 @@ func (t *SendNotificationTool) GetSchema() model.JSONSchema {
 				},
 				"links": {
 					Type:        "object",
-					Description: `Optional dict of link label:URL pointing back into SOC (e.g., {"View alert": "/#/alerts?q=_id:abc123"})`,
+					Description: `Optional dict of link label:URL pointing back into SOC (e.g., {"View alert": "/#/alerts?q=_id:abc123"}). Use descriptive labels; each gets a 🔗 prefix, so don't add one.`,
 				},
 			},
 			Required: []string{"title", "summary"},
@@ -235,6 +231,15 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 		Links:     stringifyValues(args.Links),
 	}
 
+	// SOC shows the server's labels as its own buttons, so no model link may read like one.
+	if len(payload.Links) > 0 {
+		links := make(map[string]string, len(payload.Links))
+		for label, link := range payload.Links {
+			links[modelLinkPrefix+label] = link
+		}
+		payload.Links = links
+	}
+
 	sharedNote := ""
 	rootSessionId, rootSession := resolveRootSession(ctx, srv, req.SessionId)
 	if rootSessionId != "" && args.ShareChat {
@@ -250,9 +255,9 @@ func (t *SendNotificationTool) Execute(ctx context.Context, srv *server.Server, 
 	// Temporary: remove once deterministic automation actions send triage notifications.
 	if rootSession != nil && rootSession.Type == alertTriageKindName && rootSession.EntityId != "" {
 		dropLinksTo(payload, rootSession.EntityId)
-		setLink(payload, alertLinkLabel, triageAlertLink(rootSession.EntityId))
+		setLink(payload, model.NotificationLinkAiInvestigation, triageAlertLink(rootSession.EntityId))
 	} else if rootSessionId != "" && args.ShareChat {
-		setLink(payload, chatLinkLabel, "/#/assistant/"+rootSessionId)
+		setLink(payload, model.NotificationLinkOpenInOnionAi, "/#/assistant/"+rootSessionId)
 	}
 
 	// "Submitted", not "delivered": Send reports no error when the subsystem is disabled.

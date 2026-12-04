@@ -371,15 +371,6 @@ test('isUserAdmin', async () => {
   expect(app.isUserAdmin()).toBe(true);
 });
 
-test('memory write permissions mirror the built-in roles', () => {
-  const role = (r) => ({ id: '123', roles: [r] });
-  expect(app.canWriteOwnMemories(role('analyst'))).toBe(true);
-  expect(app.canWriteOwnMemories(role('superuser'))).toBe(true);
-  expect(app.canWriteOwnMemories(role('auditor'))).toBe(false);
-  expect(app.canWriteAllMemories(role('superuser'))).toBe(true);
-  expect(app.canWriteAllMemories(role('analyst'))).toBe(false);
-});
-
 test('Onion AI permissions mirror the built-in roles', () => {
   const role = (r) => ({ id: '123', roles: [r] });
   for (const r of ['analyst', 'auditor', 'superuser']) {
@@ -406,6 +397,15 @@ test('isMyUser', () => {
   expect(app.isMyUser()).toBe(false);
 });
 
+test('userHasPerm', () => {
+  expect(app.userHasPerm('config/write')).toBe(false);
+
+  app.permissions = ['cases/read', 'config/write'];
+  expect(app.userHasPerm('config/write')).toBe(true);
+  expect(app.userHasPerm('config/read')).toBe(false);
+  app.permissions = [];
+});
+
 test('loadServerSettings', async () => {
   app.subgrids = [];
   app.gridInfo = {};
@@ -427,6 +427,13 @@ test('loadServerSettings', async () => {
     timezones: ['UTC'],
     userId: 'myUserId',
     assistantStatus: 'fault',
+    permissions: ['cases/read', 'config/write'],
+  };
+
+  let permittedInCallback = null;
+  app.parameterSection = 'casesEnabled';
+  app.parameterCallback = () => {
+    permittedInCallback = app.userHasPerm('config/write');
   };
 
   expect(app.casesEnabled).toBe(false);
@@ -458,7 +465,32 @@ test('loadServerSettings', async () => {
   expect(app.assistantStatus).toBe('fault');
   expect(faviconSpy).toHaveBeenCalled();
   faviconSpy.mockRestore();
+  expect(permittedInCallback).toBe(true);
+
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  app.loadServerSettingsTime = 0;
+  resetPapi();
+  mockPapi("get", {data: {...fakeInfo, permissions: ['cases/read', 'config/read']}});
+  await app.loadServerSettings(true);
+  expect(app.userHasPerm('config/write')).toBe(false);
+  expect(app.userHasPerm('config/read')).toBe(true);
+  app.permissions = [];
   app.assistantStatus = null;
+});
+
+test('a failed background info refresh keeps the permission list', async () => {
+  app.permissions = ['automations/read', 'assistant/read'];
+  app.loadServerSettingsTime = 0;
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  resetPapi();
+  const get = mockPapi("get", null, new Error('boom'));
+
+  await app.loadServerSettings(true);
+
+  expect(get).toHaveBeenCalled();
+  expect(app.permissions).toEqual(['automations/read', 'assistant/read']);
+  expect(app.userHasPerm('automations/read')).toBe(true);
+  app.permissions = [];
 });
 
 test('localizeMessage', () => {
@@ -1166,6 +1198,205 @@ test('showWarning', () => {
 
   expect(app.warning).toBe(true);
   expect(app.warningMessage.length).toBe(longString.length);
+});
+
+test('announce', () => {
+  jest.useFakeTimers();
+  app.error = true;
+  app.warning = true;
+  app.tip = true;
+
+  app.alertAnnouncement = 'Same & link';
+  app.announce('<b>Same</b> &amp; <a href="#">link</a>', 'error');
+  expect(app.alertAnnouncement).toBe(''); // cleared before the new text so repeats are re-read
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Same & link');
+
+  // A newer message replaces one still pending, even from the other banner sharing the region.
+  app.announce('first', 'error');
+  app.announce('second', 'warning');
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('second');
+
+  // Regions are independent.
+  app.announce('status', 'tip');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('status');
+  expect(app.alertAnnouncement).toBe('second');
+
+  app.announce(null, 'tip');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('');
+
+  app.announce(42, 'tip');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('42');
+
+  // Hidden in the same tick, so no watcher ever runs: the timer itself stays silent.
+  app.announce('hidden', 'warning');
+  app.warning = false;
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('');
+
+  app.error = false;
+  app.tip = false;
+  jest.useRealTimers();
+});
+
+test('muteSnackbarLiveRegion', () => {
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = '<div class="v-snackbar__content" role="status" aria-live="polite">msg</div><div role="status">other</div>';
+
+  app.muteSnackbarLiveRegion({ el: wrapper });
+
+  const content = wrapper.querySelector('.v-snackbar__content');
+  expect(content.getAttribute('role')).toBe('status'); // kept: e2e tests select snackbars by it
+  expect(content.getAttribute('aria-live')).toBe('off');
+  expect(content.textContent).toBe('msg');
+  expect(wrapper.lastChild.hasAttribute('aria-live')).toBe(false);
+
+  expect(() => app.muteSnackbarLiveRegion({ el: null })).not.toThrow();
+});
+
+test('exposeAnnouncementsToModals', () => {
+  const owns = (id) => document.getElementById(id).getAttribute('aria-owns');
+
+  // A lower dialog that owned the regions, the loading overlay's modal on top, and one still fading out.
+  document.body.innerHTML =
+    '<div id="d1" class="v-overlay v-overlay--active" aria-modal="true" aria-owns="x alert-announcement status-announcement"></div>' +
+    '<div class="v-overlay v-overlay--active"><div id="d2" aria-modal="true"></div></div>' +
+    '<div id="d3" class="v-overlay" aria-modal="true" aria-owns="alert-announcement"></div>' +
+    '<div id="d4" class="v-overlay v-overlay--active" aria-modal="false"></div>';
+
+  app.exposeAnnouncementsToModals();
+  app.exposeAnnouncementsToModals();
+
+  expect(owns('d1')).toBe('x'); // other owned ids are kept
+  expect(owns('d2')).toBe('alert-announcement status-announcement');
+  expect(document.getElementById('d3').hasAttribute('aria-owns')).toBe(false);
+  expect(document.getElementById('d4').hasAttribute('aria-owns')).toBe(false);
+
+  // Once the top modal closes, ownership moves back down.
+  document.getElementById('d2').parentElement.classList.remove('v-overlay--active');
+  app.exposeAnnouncementsToModals();
+  expect(owns('d1')).toBe('x alert-announcement status-announcement');
+  expect(document.getElementById('d2').hasAttribute('aria-owns')).toBe(false);
+
+  // No open modal: nothing owns them.
+  document.body.innerHTML = '<div id="d5" class="v-overlay" aria-modal="true" aria-owns="status-announcement"></div>';
+  app.exposeAnnouncementsToModals();
+  expect(document.getElementById('d5').hasAttribute('aria-owns')).toBe(false);
+
+  document.body.innerHTML = '';
+});
+
+test('clearClosedAnnouncements', () => {
+  jest.useFakeTimers();
+  const show = (banner, text) => {
+    app[banner] = true;
+    app.announce(text, banner);
+    jest.runAllTimers();
+  };
+
+  // Error and warning share a region; closing the one not being read keeps the text.
+  show('error', 'err');
+  show('warning', 'warn');
+  show('tip', 'tip');
+  app.error = false;
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('warn');
+  expect(app.statusAnnouncement).toBe('tip');
+  app.warning = false;
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('');
+
+  // Closing the one being read clears it, even though the error stays open.
+  show('error', 'err');
+  show('warning', 'warn');
+  app.warning = false;
+  app.clearClosedAnnouncements();
+  expect(app.error).toBe(true);
+  expect(app.alertAnnouncement).toBe('');
+  expect(app.statusAnnouncement).toBe('tip');
+  app.error = false;
+
+  app.tip = false;
+  app.clearClosedAnnouncements();
+  expect(app.statusAnnouncement).toBe('');
+
+  // Same on the status region: info read over an open tip, then closed.
+  show('tip', 'tip');
+  show('info', 'info');
+  app.info = false;
+  app.clearClosedAnnouncements();
+  expect(app.statusAnnouncement).toBe('');
+
+  // startLoading() hides the error before its text lands; nothing is read.
+  show('error', 'old');
+  app.announce('gone', 'error');
+  app.startLoading();
+  jest.runAllTimers();
+  expect(app.error).toBe(false);
+  expect(app.alertAnnouncement).toBe('');
+
+  app.tip = false;
+  app.loading = false;
+  jest.useRealTimers();
+});
+
+test('banner flags are watched to clear closed announcements', () => {
+  const watch = app.$options.watch;
+  ['error', 'warning', 'info', 'tip'].forEach(banner => {
+    expect(watch[banner]).toBe('clearClosedAnnouncements');
+  });
+});
+
+test('announce exposes regions to open modals', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div id="dlg" class="v-overlay v-overlay--active" aria-modal="true"></div>';
+
+  app.error = true;
+  app.announce('in a dialog', 'error');
+  expect(document.getElementById('dlg').hasAttribute('aria-owns')).toBe(false);
+  jest.runAllTimers();
+  expect(document.getElementById('dlg').getAttribute('aria-owns')).toBe('alert-announcement status-announcement');
+  expect(app.alertAnnouncement).toBe('in a dialog');
+
+  app.error = false;
+  document.body.innerHTML = '';
+  jest.useRealTimers();
+});
+
+test('banner helpers announce to screen readers', () => {
+  jest.useFakeTimers();
+  app.alertAnnouncement = '';
+  app.statusAnnouncement = '';
+  const showError = app.showError;
+  app.showError = global.origShowError || app.showError;
+
+  app.showError('Something failed');
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Something failed');
+
+  app.showWarning('<i>Careful</i>', true);
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Careful');
+
+  app.showInfo('Heads up');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('Heads up');
+
+  app.showTip('Saved');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('Saved');
+
+  app.showError({ name: 'CanceledError' });
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe(app.i18n.requestCanceled);
+  expect(app.alertAnnouncement).toBe('Careful');
+
+  app.showError = showError;
+  jest.useRealTimers();
 });
 
 test('hasSubgrids', () => {

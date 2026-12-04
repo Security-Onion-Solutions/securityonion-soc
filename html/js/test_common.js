@@ -89,6 +89,7 @@ global.Vue = {};
 global.Vue.createApp = function(obj) {
   app = this;
   app.$root = this;
+  app.$options = obj;
   app.$vuetify = {
     theme: {
       current: {
