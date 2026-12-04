@@ -8110,6 +8110,24 @@ test('executeTool nests delegation output and completes the delegate on resoluti
   expect(parentMsg.content).toBe('parentwrap');
 });
 
+test('executeTool shows a stream error code as its localized text', async () => {
+  const showErrorMock = mockShowError();
+  comp.currentChatId = fakeSessionId;
+  comp.currentModel = 'test-model';
+  comp.messages = [];
+
+  mockPapi('post', mockToolStream([
+    sseChunk({ type: 'error', error: { message: 'ERROR_ASSISTANT_TOOL_NO_RESULT' } }),
+    sseChunk({ type: 'error', error: { message: 'The request could not be processed.' } }),
+    'data: [DONE]\n\n',
+  ]));
+
+  await comp.executeTool({ ...fakeToolUse });
+
+  expect(showErrorMock).toHaveBeenCalledWith(comp.i18n.assistantToolUseFail + ': ' + comp.i18n.ERROR_ASSISTANT_TOOL_NO_RESULT);
+  expect(showErrorMock).toHaveBeenCalledWith(comp.i18n.assistantToolUseFail + ': The request could not be processed.');
+});
+
 test('executeTool errors the active delegate card when the stream dies mid-delegation', async () => {
   const toolUse = { ...fakeToolUse, name: 'delegate_to_Hunter' };
   comp.currentChatId = fakeSessionId;

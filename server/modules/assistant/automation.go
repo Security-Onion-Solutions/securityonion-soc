@@ -592,7 +592,7 @@ func (ac *AssistantCoordinator) SaveAutomation(ctx context.Context, automation *
 	// one that does.
 	if automation.Enabled {
 		if _, _, err := ac.resolveAgent(automation.Agent); err != nil {
-			return fmt.Errorf("%w: agent %q is not available", ErrInvalidAutomationParams, automation.Agent)
+			return fmt.Errorf("%w: %w: agent %q", ErrAutomationAgentUnavailable, ErrInvalidAutomationParams, automation.Agent)
 		}
 	}
 
