@@ -43,4 +43,6 @@ type Info struct {
 	LastUnreadNotificationTime *time.Time `json:"lastUnreadNotificationTime,omitempty" example:"2026-08-20T17:00:00Z"`
 	// Indicates whether the notification subsystem module is started and available.
 	NotificationsStarted bool `json:"notificationsStarted"`
+	// The Onion AI status: ok, fault when it needs an administrator's attention, or unknown when it is not running.
+	AssistantStatus string `json:"assistantStatus" example:"ok"`
 }

@@ -1042,6 +1042,15 @@ test('isAttentionNeeded', () => {
   expect(app.isAttentionNeeded()).toBe(true);
   app.statusByGridId[''].detections.elastalert.syncFailure = false;
 
+  // Attention when Onion AI reports a fault
+  app.assistantStatus = 'fault';
+  expect(app.isAssistantUnhealthy()).toBe(true);
+  expect(app.isAttentionNeeded()).toBe(true);
+  app.assistantStatus = 'unknown';
+  expect(app.isAssistantUnhealthy()).toBe(false);
+  expect(app.isAttentionNeeded()).toBe(false);
+  app.assistantStatus = null;
+
   // Attention when active alarm exists
   app.statusByGridId['subgrid1'] = {
     grid: { unhealthyNodeCount: 0 },

@@ -114,6 +114,8 @@ type AssistantManager interface {
 	DetachSessionInvestigation(ctx context.Context, sessionId string) error
 	CloneSessionOntoAlert(ctx context.Context, sessionId string, socId string) (*model.AssistantSession, error)
 	UpdateSessionTag(ctx context.Context, sessionId string, tag string, present bool) error
+	// Status is model.AssistantStatusFault when the assistant needs an admin's attention.
+	Status() string
 }
 
 type AssistantAdapter interface {

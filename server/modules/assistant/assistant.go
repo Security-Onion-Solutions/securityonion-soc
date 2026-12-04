@@ -258,8 +258,10 @@ type AssistantCoordinator struct {
 	// saves merge instead of overwriting each other.
 	configWriteMu sync.Mutex
 
-	// Set when the startup migration fails; every reload then disables migrations.SkillsAddedIn350.
+	// Set when the startup migrations fail; every reload then disables heldSkills, which
+	// unmigrated data could grant. heldSkills is written once, before migrationFailed.
 	migrationFailed atomic.Bool
+	heldSkills      []string
 
 	systemPrompt         string
 	systemPromptAddendum string
@@ -1107,6 +1109,17 @@ func (ac *AssistantCoordinator) Stop() error {
 
 func (ac *AssistantCoordinator) IsRunning() bool {
 	return ac.isRunning
+}
+
+func (ac *AssistantCoordinator) Status() string {
+	switch {
+	case !ac.IsRunning():
+		return model.AssistantStatusUnknown
+	case ac.migrationFailed.Load():
+		return model.AssistantStatusFault
+	}
+
+	return model.AssistantStatusOk
 }
 
 // splitModelAdapter splits an "id@adapter" selector; hasAdapter reports

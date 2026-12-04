@@ -17,6 +17,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type fakeSettings struct {
@@ -131,9 +132,11 @@ func TestMigrateTo350(t *testing.T) {
 			h := memory.New()
 			ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
 
-			Run(ctx, settings)
+			_, err := Run(ctx, settings)
+			require.NoError(t, err)
 			writes := settings.writes
-			Run(ctx, settings)
+			_, err = Run(ctx, settings)
+			require.NoError(t, err)
 
 			assert.Equal(t, writes, settings.writes, "a second start has nothing to migrate")
 			assert.Equal(t, tc.wantSkills, settings.skills)
@@ -142,8 +145,9 @@ func TestMigrateTo350(t *testing.T) {
 			var logged []any
 			for _, e := range h.Entries {
 				if e.Level == log.ErrorLevel {
-					logged = append(logged, e.Fields.Get("skillName"))
-					assert.Equal(t, []string{"Scout"}, e.Fields.Get("agentNames"))
+					logged = append(logged, e.Fields.Get("deletedSkillName"))
+					assert.Equal(t, []string{"Scout"}, e.Fields.Get("deletedSkillAgentNames"))
+					assert.NotContains(t, e.Fields, "persona")
 				}
 			}
 			assert.Equal(t, tc.wantLogged, logged)
@@ -163,10 +167,11 @@ func TestMigrateTo350WritesNothingWhenAReadFails(t *testing.T) {
 			settings := &fakeSettings{skills: skills, agents: scoutGranted("ManageReports")}
 			fail(settings)
 
-			err := Run(context.Background(), settings)
+			held, err := Run(context.Background(), settings)
 
 			assert.ErrorIs(t, err, errUnavailable)
 			assert.ErrorContains(t, err, "3.5.0")
+			assert.Equal(t, skillsAddedIn350, held)
 			assert.Zero(t, settings.writes)
 			assert.Equal(t, skills, settings.skills)
 			assert.Equal(t, []string{"ManageReports"}, settings.agents[0].AllowedSkills)
@@ -180,20 +185,37 @@ func TestRunHaltsAtFirstFailure(t *testing.T) {
 
 	var ran []string
 	releases = []release{
-		{"1.0.0", func(context.Context, Settings) error { ran = append(ran, "1.0.0"); return errUnavailable }},
-		{"2.0.0", func(context.Context, Settings) error { ran = append(ran, "2.0.0"); return nil }},
+		{"1.0.0", func(context.Context, Settings) error { ran = append(ran, "1.0.0"); return nil }, []string{"A"}},
+		{"2.0.0", func(context.Context, Settings) error { ran = append(ran, "2.0.0"); return errUnavailable }, []string{"B"}},
+		{"3.0.0", func(context.Context, Settings) error { ran = append(ran, "3.0.0"); return nil }, []string{"C"}},
 	}
 
-	assert.ErrorIs(t, Run(context.Background(), &fakeSettings{}), errUnavailable)
-	assert.Equal(t, []string{"1.0.0"}, ran)
+	held, err := Run(context.Background(), &fakeSettings{})
+
+	assert.ErrorIs(t, err, errUnavailable)
+	assert.Equal(t, []string{"1.0.0", "2.0.0"}, ran)
+	assert.Equal(t, []string{"B", "C"}, held, "the failed release and every later one")
+}
+
+func TestRunFailsAPanickingMigration(t *testing.T) {
+	original := releases
+	defer func() { releases = original }()
+
+	releases = []release{{"1.0.0", func(context.Context, Settings) error { panic("boom") }, []string{"A"}}}
+
+	held, err := Run(context.Background(), &fakeSettings{})
+
+	assert.ErrorContains(t, err, "panicked")
+	assert.Equal(t, []string{"A"}, held)
 }
 
 func TestMigrateTo350KeepsSkillsWhenAgentsWriteFails(t *testing.T) {
 	skills := []model.StoredSkill{{Name: "ManageReports", Tools: []string{"query_reports"}}}
 	settings := &fakeSettings{skills: skills, agents: scoutGranted("ManageReports"), failAgents: true}
 
-	Run(context.Background(), settings)
+	_, err := Run(context.Background(), settings)
 
+	assert.ErrorIs(t, err, errUnavailable)
 	assert.Equal(t, skills, settings.skills)
 	assert.Zero(t, settings.writes)
 }
@@ -208,13 +230,15 @@ func TestMigrateTo350FinishesAfterSkillsWriteFails(t *testing.T) {
 		failSkills: true,
 	}
 
-	Run(context.Background(), settings)
+	_, err := Run(context.Background(), settings)
+	assert.ErrorIs(t, err, errUnavailable)
 	assert.Equal(t, []string{"ManageDetections"}, settings.agents[0].AllowedSkills)
 	assert.Equal(t, "Tuning", settings.skills[0].Name)
 
 	settings.failSkills = false
-	Run(context.Background(), settings)
+	_, err = Run(context.Background(), settings)
 
+	require.NoError(t, err)
 	assert.Equal(t, []string{"ManageDetections"}, settings.agents[0].AllowedSkills)
 	assert.Equal(t, []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), System: true}}, settings.skills)
 }

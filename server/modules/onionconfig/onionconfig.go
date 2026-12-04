@@ -161,6 +161,22 @@ func (c *OnionConfig) GetSettings(ctx context.Context, advanced bool) ([]*model.
 	return Sort(Filter(settings, advanced)), err
 }
 
+func (c *OnionConfig) GetSettingsStrict(ctx context.Context, advanced bool) ([]*model.Setting, error) {
+	if err := c.waitReady(ctx); err != nil {
+		return nil, err
+	}
+	if err := c.server.CheckAuthorized(ctx, "read", "config"); err != nil {
+		return nil, err
+	}
+
+	settings, err := c.loadSettings(ctx, "", true)
+	if err != nil {
+		return nil, err
+	}
+
+	return Sort(Filter(settings, advanced)), nil
+}
+
 func (c *OnionConfig) GetSetting(ctx context.Context, id string) (*model.Setting, error) {
 	if err := c.server.CheckAuthorized(ctx, "read", "config"); err != nil {
 		return nil, err
@@ -542,6 +558,11 @@ func (c *OnionConfig) isSensitive(id string) bool {
 
 // loadAllSettings merges DB settings on top of yaml settings then applies annotations.
 func (c *OnionConfig) loadAllSettings(ctx context.Context, filterId string) ([]*model.Setting, error) {
+	return c.loadSettings(ctx, filterId, false)
+}
+
+// loadSettings falls back to yaml-only when the DB load fails, unless strict.
+func (c *OnionConfig) loadSettings(ctx context.Context, filterId string, strict bool) ([]*model.Setting, error) {
 	// 1. Load yaml settings (existing flow).
 	yamlSettings, err := LoadLocalSettings(c.saltstackDir, filterId, c.annotations, c.bypassEnabled)
 	if err != nil {
@@ -551,6 +572,9 @@ func (c *OnionConfig) loadAllSettings(ctx context.Context, filterId string) ([]*
 	// 2. Load DB settings (if available) and merge on top of yaml.
 	if c.store != nil {
 		dbSettings, dbErr := loadDBSettings(ctx, c.store)
+		if dbErr != nil && strict {
+			return nil, dbErr
+		}
 		if dbErr != nil {
 			log.WithError(dbErr).Warn("Failed to load settings from database; falling back to yaml-only")
 		} else {

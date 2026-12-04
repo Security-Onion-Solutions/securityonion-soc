@@ -3184,8 +3184,10 @@ func TestRespondToolTurnError(t *testing.T) {
 // The handler maps the manager's errors by message; the assistant module owns the
 // real values, which the server package cannot import.
 var (
-	errSystemImmutableStub = errors.New("ERROR_SYSTEM_AGENT_IMMUTABLE")
-	errNotFoundStub        = errors.New("ERROR_AGENT_NOT_FOUND")
+	errSystemImmutableStub  = errors.New("ERROR_SYSTEM_AGENT_IMMUTABLE")
+	errNotFoundStub         = errors.New("ERROR_AGENT_NOT_FOUND")
+	errNameConflictStub     = errors.New("ERROR_NAME_CONFLICT")
+	errMigrationPendingStub = errors.New("ERROR_SKILL_MIGRATION_PENDING")
 )
 
 // agentConfigRouter wires the real routes so tests exercise chi's path handling.
@@ -3387,6 +3389,30 @@ func TestSaveSkillDecodesNameFromPath(t *testing.T) {
 	r.ServeHTTP(w, agentConfigRequest(http.MethodPut, "/assistant/skills/"+url.PathEscape("Threat Hunting"), model.StoredSkill{Name: "Threat Hunting"}))
 
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestSaveSkillMapsErrors(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{name: "saved", err: nil, wantStatus: http.StatusOK},
+		{name: "conflict", err: errNameConflictStub, wantStatus: http.StatusConflict},
+		{name: "migration pending", err: errMigrationPendingStub, wantStatus: http.StatusServiceUnavailable},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, manager := agentConfigRouter(t)
+			manager.EXPECT().SaveSkill(gomock.Any(), "Tuning", gomock.Any()).Return(c.err)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, agentConfigRequest(http.MethodPut, "/assistant/skills/Tuning", model.StoredSkill{Name: "Tuning"}))
+
+			assert.Equal(t, c.wantStatus, w.Code)
+		})
+	}
 }
 
 func TestGetBalanceDecodesSelectorFromPath(t *testing.T) {

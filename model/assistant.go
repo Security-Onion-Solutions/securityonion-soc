@@ -699,6 +699,13 @@ type StoredAgent struct {
 	MaxConcurrentInstances int `json:"maxConcurrentInstances" example:"2"`
 }
 
+// Assistant status values, matching the node status values the UI already shows.
+const (
+	AssistantStatusOk      = NodeStatusOk
+	AssistantStatusFault   = NodeStatusFault
+	AssistantStatusUnknown = NodeStatusUnknown
+)
+
 // StoredSkill is one skill in the "assistant.skills" setting, following the same
 // conventions as StoredAgent.
 type StoredSkill struct {

@@ -24,21 +24,39 @@ type Settings interface {
 type release struct {
 	version string
 	migrate func(context.Context, Settings) error
+	// Skills unmigrated data could grant, so the caller keeps them disabled while it fails.
+	held []string
 }
 
 // In version order.
 var releases = []release{
-	{"3.5.0", migrateTo350},
+	{"3.5.0", migrateTo350, skillsAddedIn350},
 }
 
 // Run halts at the first failure, so no migration runs on data an earlier one hasn't finished.
 // It runs at every start, so each migration must write nothing once its data is migrated.
-func Run(ctx context.Context, settings Settings) error {
-	for _, r := range releases {
-		if err := r.migrate(ctx, settings); err != nil {
-			return fmt.Errorf("migrating to %s: %w", r.version, err)
+// On failure it returns the skills held by that release and every later one, since none ran.
+func Run(ctx context.Context, settings Settings) ([]string, error) {
+	for i, r := range releases {
+		if err := r.run(ctx, settings); err != nil {
+			var held []string
+			for _, unrun := range releases[i:] {
+				held = append(held, unrun.held...)
+			}
+			return held, fmt.Errorf("migrating to %s: %w", r.version, err)
 		}
 	}
 
-	return nil
+	return nil, nil
+}
+
+// A panic fails the migration like any other unexpected error.
+func (r release) run(ctx context.Context, settings Settings) (err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			err = fmt.Errorf("migration panicked: %v", p)
+		}
+	}()
+
+	return r.migrate(ctx, settings)
 }

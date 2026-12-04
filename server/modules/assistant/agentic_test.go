@@ -1160,6 +1160,43 @@ func TestFailedMigrationHoldsNewBuiltinSkills(t *testing.T) {
 	assert.True(t, ac.SkillLibrary["Hunt"].Enabled)
 }
 
+type strictFailingConfigstore struct{ *fakeConfigstore }
+
+func (s strictFailingConfigstore) GetSettingsStrict(ctx context.Context, advanced bool) ([]*model.Setting, error) {
+	return nil, errors.New("database unavailable")
+}
+
+func TestStrictReadFailureBlocksWritesAndFailsTheMigration(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"Tuning","enabled":false}`, `["Tuning"]`)
+	ac.srv.Configstore = strictFailingConfigstore{store}
+
+	assert.Error(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine"}))
+	ac.runMigrations(context.Background())
+
+	assert.Empty(t, store.written)
+	assert.True(t, ac.migrationFailed.Load())
+}
+
+func TestAPanickingMigrationFails(t *testing.T) {
+	ac := &AssistantCoordinator{}
+
+	ac.runMigrations(context.Background())
+
+	assert.True(t, ac.migrationFailed.Load())
+	assert.Contains(t, ac.heldSkills, "ManageDetections")
+}
+
+func TestStatus(t *testing.T) {
+	ac := &AssistantCoordinator{}
+	assert.Equal(t, model.AssistantStatusUnknown, ac.Status())
+
+	ac.isRunning = true
+	assert.Equal(t, model.AssistantStatusOk, ac.Status())
+
+	ac.migrationFailed.Store(true)
+	assert.Equal(t, model.AssistantStatusFault, ac.Status())
+}
+
 func TestStartMigratesBeforeTheFirstReload(t *testing.T) {
 	tests := map[string]struct {
 		agentic    bool
@@ -1191,6 +1228,7 @@ func TestStartMigratesBeforeTheFirstReload(t *testing.T) {
 
 func TestSaveSkillRefusesHeldSkillsAfterAFailedMigration(t *testing.T) {
 	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.heldSkills = []string{"ManageReports"}
 	ac.migrationFailed.Store(true)
 
 	err := ac.SaveSkill(context.Background(), "ManageReports", &model.StoredSkill{Name: "ManageReports", Enabled: enabledPtr(false)})

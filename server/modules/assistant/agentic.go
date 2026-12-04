@@ -86,7 +86,7 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 	}
 
 	if ac.migrationFailed.Load() {
-		for _, name := range migrations.SkillsAddedIn350 {
+		for _, name := range ac.heldSkills {
 			if skill, ok := ac.SkillLibrary[name]; ok {
 				skill.Enabled = false
 				ac.SkillLibrary[name] = skill
@@ -771,7 +771,7 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 	_, isBuiltin := ac.builtinSkills[skill.Name]
 	ac.agentMu.RUnlock()
 
-	if isBuiltin && ac.migrationFailed.Load() && slices.Contains(migrations.SkillsAddedIn350, skill.Name) {
+	if isBuiltin && ac.migrationFailed.Load() && slices.Contains(ac.heldSkills, skill.Name) {
 		return ErrSkillMigrationPending
 	}
 
@@ -905,8 +905,10 @@ func (ac *AssistantCoordinator) updateStoredSkills(ctx context.Context, mutate f
 
 // runMigrations fails closed: unmigrated data could otherwise grant the new built-in skills.
 func (ac *AssistantCoordinator) runMigrations(ctx context.Context) {
-	if err := migrations.Run(ctx, storedSettings{ac}); err != nil {
-		log.FromContext(ctx).WithError(err).WithField("skillNames", migrations.SkillsAddedIn350).Error("unable to migrate assistant configuration; these skills stay disabled until a restart migrates it")
+	held, err := migrations.Run(ctx, storedSettings{ac})
+	if err != nil {
+		log.FromContext(ctx).WithError(err).WithField("skillNames", held).Error("unable to migrate assistant configuration; these skills stay disabled until a restart migrates it")
+		ac.heldSkills = held
 		ac.migrationFailed.Store(true)
 	}
 }
@@ -942,7 +944,14 @@ func (ac *AssistantCoordinator) readStoredSetting(ctx context.Context, settingID
 		return ErrConfigstoreUnavailable
 	}
 
-	settings, err := ac.srv.Configstore.GetSettings(ctx, true)
+	// Strict, so a write never builds on settings missing the stored entries.
+	var settings []*model.Setting
+	var err error
+	if strict, ok := ac.srv.Configstore.(server.StrictSettingsReader); ok {
+		settings, err = strict.GetSettingsStrict(ctx, true)
+	} else {
+		settings, err = ac.srv.Configstore.GetSettings(ctx, true)
+	}
 	if err != nil {
 		return err
 	}
