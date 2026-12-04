@@ -1029,6 +1029,19 @@ test('isDetectionEngineStatusUnhealthy', () => {
   expect(app.isDetectionEngineStatusUnhealthy('unknown')).toBe(false);
 });
 
+test('showAssistantFault shows the error banner only during a fault', () => {
+  const showErrorMock = mockShowError();
+
+  app.assistantStatus = 'ok';
+  app.showAssistantFault();
+  expect(showErrorMock).not.toHaveBeenCalled();
+
+  app.assistantStatus = 'fault';
+  app.showAssistantFault();
+  expect(showErrorMock).toHaveBeenCalledWith(app.i18n.assistantStatusFault);
+  app.assistantStatus = null;
+});
+
 test('isAttentionNeeded', () => {
   app.connected = true;
   app.statusByGridId = {};

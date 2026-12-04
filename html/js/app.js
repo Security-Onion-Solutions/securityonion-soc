@@ -2165,6 +2165,11 @@ $(document).ready(function () {
         isAssistantUnhealthy() {
           return this.assistantStatus === ASSISTANT_STATUS_FAULT;
         },
+        showAssistantFault() {
+          if (this.isAssistantUnhealthy()) {
+            this.showError(this.i18n.assistantStatusFault);
+          }
+        },
         isUnhealthy() {
           for (gridId in this.statusByGridId) {
             if (this.isGridUnhealthy(gridId)) {

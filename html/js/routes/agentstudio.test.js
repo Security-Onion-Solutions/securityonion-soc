@@ -128,6 +128,15 @@ test('initAssistant enables the page and loads data when enabled, licensed, and 
   expect(comp.agents.map(a => a.name)).toEqual(['Coordinator', 'Hunter']);
 });
 
+test('initAssistant shows the error banner while Onion AI is in fault', () => {
+  comp.$root.assistantStatus = 'fault';
+
+  comp.initAssistant(agenticParams());
+
+  expect(comp.$root.showError).toHaveBeenCalledWith(comp.i18n.assistantStatusFault);
+  comp.$root.assistantStatus = null;
+});
+
 test('initAssistant is disabled when the assistant is not enabled', () => {
   const params = agenticParams();
   params.enabled = false;

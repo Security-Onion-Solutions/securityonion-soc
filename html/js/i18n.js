@@ -592,7 +592,7 @@ const i18n = {
       assistantSessionNotFound: 'This session doesn\'t exist.',
       assistantSessionOthersReadOnly: 'This session belongs to another user, so it can\'t be resumed here. Continue it to get your own copy.',
       assistantSessionUnavailable: 'This session doesn\'t exist or you don\'t have access to it.',
-      assistantStatusFault: 'Onion AI needs attention. Check SOC logs for details.',
+      assistantStatusFault: 'Onion AI needs attention. Check SOC logs or the Agent Monitor Run History for details.',
       assistantContextLimitPt1: 'Context length limit reached',
       assistantContextLimitPt2: 'You may try compressing your context to continue, or start a new chat.',
       assistantDelegateAgent: 'Sub-agent',
