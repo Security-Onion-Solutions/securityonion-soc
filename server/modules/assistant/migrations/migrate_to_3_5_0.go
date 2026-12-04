@@ -24,7 +24,7 @@ const manageDetectionsSkill = "ManageDetections"
 var skillsAddedIn350 = []string{manageDetectionsSkill, "ManageReports", "Schedules", "ManageSchedules"}
 
 func isShadowedCustomSkill(s model.StoredSkill) bool {
-	return !s.System && slices.Contains(skillsAddedIn350, s.Name)
+	return !s.IsSystem && slices.Contains(skillsAddedIn350, s.Name)
 }
 
 // migrateTo350 rewrites the 3.4 skills that 3.5 renamed or made built-in. Agents are
@@ -88,14 +88,14 @@ func migrateTo350(ctx context.Context, settings Settings) error {
 }
 
 func migrateStoredSkills(skills []model.StoredSkill) []model.StoredSkill {
-	manageSaved := slices.ContainsFunc(skills, func(s model.StoredSkill) bool { return s.Name == manageDetectionsSkill && s.System })
+	manageSaved := slices.ContainsFunc(skills, func(s model.StoredSkill) bool { return s.Name == manageDetectionsSkill && s.IsSystem })
 
 	out := make([]model.StoredSkill, 0, len(skills))
 	for _, s := range skills {
 		switch {
 		case s.Name == LegacyTuningSkill:
 			if !manageSaved {
-				out = append(out, model.StoredSkill{Name: manageDetectionsSkill, Enabled: s.Enabled, Persona: s.Persona, System: true})
+				out = append(out, model.StoredSkill{Name: manageDetectionsSkill, Enabled: s.Enabled, Persona: s.Persona, IsSystem: true})
 			}
 		case !isShadowedCustomSkill(s):
 			out = append(out, s)

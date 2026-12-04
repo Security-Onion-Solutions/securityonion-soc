@@ -265,6 +265,9 @@ type AssistantCoordinator struct {
 	migrationFailed atomic.Bool
 	heldSkills      []string
 
+	// Set when Start returns early, before stored agents and skills could load.
+	startFailed atomic.Bool
+
 	systemPrompt         string
 	systemPromptAddendum string
 
@@ -909,6 +912,7 @@ func (ac *AssistantCoordinator) Start() error {
 		store, err := database.New(ac.srv.Context, ac.srv.DB)
 		if err != nil {
 			log.WithError(err).Error("assistant: database init failed")
+			ac.startFailed.Store(true)
 			return err
 		}
 		ac.store = store
@@ -1117,7 +1121,7 @@ func (ac *AssistantCoordinator) Status() string {
 	switch {
 	case !ac.IsRunning():
 		return model.AssistantStatusUnknown
-	case ac.migrationFailed.Load():
+	case ac.startFailed.Load(), ac.migrationFailed.Load():
 		return model.AssistantStatusFault
 	}
 

@@ -85,14 +85,7 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 		ac.SkillLibrary = newSkills
 	}
 
-	if ac.migrationFailed.Load() {
-		for _, name := range ac.heldSkills {
-			if skill, ok := ac.SkillLibrary[name]; ok {
-				skill.Enabled = false
-				ac.SkillLibrary[name] = skill
-			}
-		}
-	}
+	ac.holdSkills()
 
 	if newAgents != nil {
 		ac.applyBuiltinDefaults(newAgents)
@@ -776,7 +769,7 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 	}
 
 	saved := *skill
-	saved.System = isBuiltin
+	saved.IsSystem = isBuiltin
 	if isBuiltin {
 		saved.Tools = nil
 	}
@@ -910,6 +903,25 @@ func (ac *AssistantCoordinator) runMigrations(ctx context.Context) {
 		log.FromContext(ctx).WithError(err).WithField("skillNames", held).Error("unable to migrate assistant configuration; these skills stay disabled until a restart migrates it")
 		ac.heldSkills = held
 		ac.migrationFailed.Store(true)
+
+		// Now too, since a reload that can't read settings keeps the current library.
+		ac.agentMu.Lock()
+		ac.holdSkills()
+		ac.agentMu.Unlock()
+	}
+}
+
+// holdSkills disables heldSkills after a failed migration; the caller holds agentMu.
+func (ac *AssistantCoordinator) holdSkills() {
+	if !ac.migrationFailed.Load() {
+		return
+	}
+
+	for _, name := range ac.heldSkills {
+		if skill, ok := ac.SkillLibrary[name]; ok {
+			skill.Enabled = false
+			ac.SkillLibrary[name] = skill
+		}
 	}
 }
 

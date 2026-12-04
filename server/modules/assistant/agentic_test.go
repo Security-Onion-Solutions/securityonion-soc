@@ -21,11 +21,13 @@ import (
 	"github.com/apex/log/handlers/memory"
 
 	"github.com/security-onion-solutions/securityonion-soc/config"
+	mockdb "github.com/security-onion-solutions/securityonion-soc/db/mock"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -1197,13 +1199,33 @@ func TestStatus(t *testing.T) {
 	assert.Equal(t, model.AssistantStatusFault, ac.Status())
 }
 
+func TestStartReportsAFaultWhenTheDatabaseFails(t *testing.T) {
+	mDB := &mockdb.MockDB{}
+	mDB.On("Migrate", mock.Anything, mock.Anything, mock.Anything).Return(errors.New("unreachable"))
+	ac, _ := configWriteCoordinator("")
+	ac.srv.DB = mDB
+
+	assert.Error(t, ac.Start())
+	assert.Equal(t, model.AssistantStatusFault, ac.Status())
+}
+
+func TestFailedMigrationHoldsSkillsBeforeAnyReload(t *testing.T) {
+	ac, store := manageReportsCoordinator(`{"name":"ManageReports","tools":["query_reports"]}`, `["ManageReports"]`)
+	ac.SkillLibrary = map[string]model.Skill{"ManageReports": ac.builtinSkills["ManageReports"]}
+	store.err = errors.New("unavailable")
+
+	ac.runMigrations(context.Background())
+
+	assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
+}
+
 func TestStartMigratesBeforeTheFirstReload(t *testing.T) {
 	tests := map[string]struct {
 		agentic    bool
 		wantSkills string
 		wantScout  []string
 	}{
-		"agentic":     {agentic: true, wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","system":true}`, wantScout: []string{"ManageDetections"}},
+		"agentic":     {agentic: true, wantSkills: `{"name":"ManageDetections","enabled":false,"tools":null,"persona":"","isSystem":true}`, wantScout: []string{"ManageDetections"}},
 		"not agentic": {wantSkills: `{"name":"Tuning","enabled":false}`, wantScout: []string{"Tuning"}},
 	}
 
@@ -1243,7 +1265,7 @@ func TestSaveSkillFlagsBuiltins(t *testing.T) {
 		ac, store := manageReportsCoordinator("", `[]`)
 
 		require.NoError(t, ac.SaveSkill(context.Background(), "ManageReports", &model.StoredSkill{Name: "ManageReports", Enabled: enabledPtr(false), Tools: []string{"update_custom_report"}}))
-		assert.Equal(t, `{"name":"ManageReports","enabled":false,"tools":null,"persona":"","system":true}`, store.written[0])
+		assert.Equal(t, `{"name":"ManageReports","enabled":false,"tools":null,"persona":"","isSystem":true}`, store.written[0])
 
 		ac.reloadAgentConfiguration(context.Background())
 		assert.False(t, ac.SkillLibrary["ManageReports"].Enabled)
@@ -1252,8 +1274,8 @@ func TestSaveSkillFlagsBuiltins(t *testing.T) {
 	t.Run("a custom skill is never flagged", func(t *testing.T) {
 		ac, store := manageReportsCoordinator("", `[]`)
 
-		require.NoError(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine", Tools: []string{"query_reports"}, System: true}))
-		assert.NotContains(t, store.written[0], `"system"`)
+		require.NoError(t, ac.SaveSkill(context.Background(), "Mine", &model.StoredSkill{Name: "Mine", Tools: []string{"query_reports"}, IsSystem: true}))
+		assert.NotContains(t, store.written[0], `"isSystem"`)
 	})
 }
 

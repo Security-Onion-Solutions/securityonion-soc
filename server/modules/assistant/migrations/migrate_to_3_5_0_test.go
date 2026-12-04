@@ -81,16 +81,16 @@ func TestMigrateTo350(t *testing.T) {
 		"an edited Tuning becomes the flagged ManageDetections": {
 			skills:     []model.StoredSkill{{Name: "Tuning", Enabled: enabled(false), Persona: "be careful"}},
 			scout:      []string{"Hunt", "Tuning"},
-			wantSkills: []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), Persona: "be careful", System: true}},
+			wantSkills: []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), Persona: "be careful", IsSystem: true}},
 			wantScout:  []string{"Hunt", "ManageDetections"},
 		},
 		"a saved ManageDetections wins over Tuning": {
 			skills: []model.StoredSkill{
 				{Name: "Tuning", Enabled: enabled(false)},
-				{Name: "ManageDetections", Enabled: enabled(true), Persona: "newer", System: true},
+				{Name: "ManageDetections", Enabled: enabled(true), Persona: "newer", IsSystem: true},
 			},
 			scout:      []string{"ManageDetections", "Tuning"},
-			wantSkills: []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(true), Persona: "newer", System: true}},
+			wantSkills: []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(true), Persona: "newer", IsSystem: true}},
 			wantScout:  []string{"ManageDetections"},
 		},
 		"3.4 custom skills under built-in names are deleted, with or without tools": {
@@ -110,7 +110,7 @@ func TestMigrateTo350(t *testing.T) {
 				{Name: "ManageDetections", Tools: []string{"query_detections"}},
 			},
 			scout:      []string{"Tuning", "ManageDetections"},
-			wantSkills: []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), System: true}},
+			wantSkills: []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), IsSystem: true}},
 			wantScout:  []string{"ManageDetections"},
 			wantLogged: []any{"ManageDetections"},
 		},
@@ -119,9 +119,9 @@ func TestMigrateTo350(t *testing.T) {
 			wantScout: []string{"Hunt", "ManageDetections"},
 		},
 		"nothing to migrate": {
-			skills:     []model.StoredSkill{{Name: "ManageReports", System: true}},
+			skills:     []model.StoredSkill{{Name: "ManageReports", IsSystem: true}},
 			scout:      []string{"Hunt", "ManageReports"},
-			wantSkills: []model.StoredSkill{{Name: "ManageReports", System: true}},
+			wantSkills: []model.StoredSkill{{Name: "ManageReports", IsSystem: true}},
 			wantScout:  []string{"Hunt", "ManageReports"},
 		},
 	}
@@ -201,7 +201,7 @@ func TestRunFailsAPanickingMigration(t *testing.T) {
 	original := releases
 	defer func() { releases = original }()
 
-	releases = []release{{"1.0.0", func(context.Context, Settings) error { panic("boom") }, []string{"A"}}}
+	releases = []release{{"1.0.0", func(ctx context.Context, settings Settings) error { return settings.UpdateSkills(ctx, nil) }, []string{"A"}}}
 
 	held, err := Run(context.Background(), &fakeSettings{})
 
@@ -240,5 +240,5 @@ func TestMigrateTo350FinishesAfterSkillsWriteFails(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, []string{"ManageDetections"}, settings.agents[0].AllowedSkills)
-	assert.Equal(t, []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), System: true}}, settings.skills)
+	assert.Equal(t, []model.StoredSkill{{Name: "ManageDetections", Enabled: enabled(false), IsSystem: true}}, settings.skills)
 }
