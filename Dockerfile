@@ -8,7 +8,7 @@ ARG SO_BASE
 
 FROM ghcr.io/security-onion-solutions/golang:1.27.4-alpine AS builder
 ARG VERSION=0.0.0
-ARG ALT_BRANCH=3/dev
+ARG ALT_BRANCH=4/dev
 ARG REVKEYS=
 RUN apk update && apk add g++ libpcap-dev bash git musl-dev gcc npm python3 py3-pip py3-virtualenv python3-dev openssl-dev linux-headers sed glib pango gdk-pixbuf fontconfig ttf-freefont font-noto terminus-font jq util-linux-misc
 COPY . /build
