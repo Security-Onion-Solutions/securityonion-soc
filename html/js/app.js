@@ -18,6 +18,8 @@ const LICENSE_STATUS_INVALID = "invalid";
 const LICENSE_STATUS_PENDING = "pending";
 const LICENSE_STATUS_UNPROVISIONED = "unprovisioned";
 
+const ASSISTANT_STATUS_FAULT = "fault";
+
 const SECURITYONION_PRO = "Security Onion Pro";
 
 const LICENSE_EXPIRES_SOON_DAYS = 45;
@@ -30,6 +32,11 @@ const USER_PASSWORD_LENGTH_MAX = 72;
 const USER_PASSWORD_INVALID_RX = /["'$&!]/;
 
 const MAX_OVERRIDE_NOTE_LENGTH = 150;
+
+// Long enough for the browser to publish the cleared live region before the new text lands.
+const ANNOUNCE_DELAY_MS = 100;
+const ANNOUNCEMENT_REGION_IDS = ['alert-announcement', 'status-announcement'];
+const ANNOUNCEMENT_REGIONS = { error: 'alertAnnouncement', warning: 'alertAnnouncement', info: 'statusAnnouncement', tip: 'statusAnnouncement' };
 
 // Markdown can carry untrusted text, so nothing in it may fetch a URL on render.
 const MARKDOWN_PURIFY_CONFIG = {
@@ -61,6 +68,7 @@ if (typeof global !== 'undefined') {
   global.directives = directives;
   global.rootMethods = rootMethods;
   global.MAX_OVERRIDE_NOTE_LENGTH = MAX_OVERRIDE_NOTE_LENGTH;
+  global.LOCAL_GRID_ID = LOCAL_GRID_ID;
 }
 
 $(document).ready(function () {
@@ -240,6 +248,10 @@ $(document).ready(function () {
           warningMessage: "",
           infoMessage: "",
           tipMessage: "",
+          alertAnnouncement: "",
+          statusAnnouncement: "",
+          announceTimers: {},
+          announcedBanners: {},
           disclaimerMessage: "",
           disclaimerTitle: "",
           disclaimerClose: "",
@@ -284,6 +296,7 @@ $(document).ready(function () {
           casesEnabled: false,
           detectionsEnabled: false,
           notificationsStarted: false,
+          assistantStatus: null,
           showNotificationOptions: false,
           alarmStates: [],
           alarmStatesLoaded: false,
@@ -295,6 +308,7 @@ $(document).ready(function () {
           loadServerSettingsTime: 0,
           lastAgenticParamsJson: null,
           user: null,
+          permissions: [],
           username: '',
           maximizedParent: null,
           maximizedOrigWidth: null,
@@ -323,6 +337,7 @@ $(document).ready(function () {
             email: value => {
               if (!value) return true;
               const v = typeof value === 'string' ? value.trim() : String(value);
+              
               return /^([^@\s<>]+@[^@\s<>]+\.[^@\s<>]+|[^<]*<[^@\s<>]+@[^@\s<>]+\.[^@\s<>]+>)$/.test(v) || _i18n.invalidEmail;
             },
             url: value => {
@@ -383,6 +398,10 @@ $(document).ready(function () {
           'closeDisclaimerOnNav'
         ],
         'selectedGridId': 'onGridSelected',
+        'error': 'clearClosedAnnouncements',
+        'warning': 'clearClosedAnnouncements',
+        'info': 'clearClosedAnnouncements',
+        'tip': 'clearClosedAnnouncements',
       },
       methods: {
         ...Object.assign({}, ...rootMethods),
@@ -433,7 +452,7 @@ $(document).ready(function () {
         onLocationUpdated(newLocation, oldLocation) {
           if (!this.checkSubgridSelectorEnabled(newLocation)) return;
           const gridId = newLocation.query['gridId'];
-          if (gridId) {
+          if (typeof gridId === 'string') {
             this.selectedGridId = gridId;
           }
         },
@@ -520,6 +539,26 @@ $(document).ready(function () {
             }
           }
           return content
+        },
+        automationRunInFlight(run) {
+          return !!run && ['queued', 'running'].includes(run.state);
+        },
+        automationRunStopping(run) {
+          return this.automationRunInFlight(run) && !!run.stoppedBy;
+        },
+        // Names the run, so one that ended or was replaced since the page loaded isn't stopped instead.
+        stopAutomationRun(automationId, runId, disable) {
+          return this.papi.post('assistant/automations/' + encodeURIComponent(automationId) + '/runs/' + encodeURIComponent(runId) + '/stop', { disable });
+        },
+        // Removes the runs a page asked to stop that are no longer in flight, returning their names to announce.
+        takeClosedStopRequests(stopRequested, inFlightRunIds) {
+          const closed = [];
+          for (const runId of Object.keys(stopRequested)) {
+            if (inFlightRunIds.includes(runId)) continue;
+            closed.push(stopRequested[runId]);
+            delete stopRequested[runId];
+          }
+          return closed;
         },
         replaceActionVar(content, field, value, uriEncode) {
           if (value === undefined || value == null) return content;
@@ -674,11 +713,15 @@ $(document).ready(function () {
                   // If we didn't do this then navigating to Grid and back to OnionAI, for example, would revert to showing the old models.
                   this.subscribe('assistant:agentic', this.updateAgenticParams);
 
+                  this.permissions = response.data.permissions;
                   this.user = await this.getUserById(response.data.userId);
                   if (this.user) {
                     this.username = this.user.email;
                   }
                   this.notificationsStarted = !!response.data.notificationsStarted;
+                  this.assistantStatus = response.data.assistantStatus;
+                  this.setFavicon();
+                  this.updateTitle();
                   if (!this.alarmStatesLoaded) {
                     this.loadAlarmStates();
                   }
@@ -727,6 +770,7 @@ $(document).ready(function () {
                   this.subscribe('notification', this.handleIncomingNotification);
                   this.subscribe('alarm:state', this.onAlarmStateUpdate);
                   this.subscribe('alarm:delete', this.onAlarmDelete);
+                  this.subscribe('alarm:states-reset', this.onAlarmStatesReset);
                   this.subscribe('import', (url) => {
                     if (url === 'no-changes') {
                       this.showInfo(this.i18n.gridMemberImportNoChanges);
@@ -1351,9 +1395,11 @@ $(document).ready(function () {
             if (origMsg.message) {
               msg = origMsg.message;
             }
+
             if (msg.length > 200) {
               msg = msg.substring(0, 200) + "...";
             }
+
             localized = msg;
           }
 
@@ -1387,8 +1433,11 @@ $(document).ready(function () {
             this.showTip(this.i18n.requestCanceled);
             return;
           }
+
           this.error = true;
           this.errorMessage = this.localizeMessage(msg);
+          this.announce(this.errorMessage, 'error');
+
           if (this.debug && msg && msg.stack) {
             console.log(msg.stack);
           }
@@ -1400,10 +1449,12 @@ $(document).ready(function () {
           } else {
             this.warningMessage = this.localizeMessage(msg);
           }
+          this.announce(this.warningMessage, 'warning');
         },
         showInfo(msg) {
           this.info = true;
           this.infoMessage = msg;
+          this.announce(msg, 'info');
         },
         showTip(msg, timeout) {
           this.error = false;
@@ -1412,11 +1463,55 @@ $(document).ready(function () {
 
           this.tip = true;
           this.tipMessage = msg;
+          this.announce(msg, 'tip');
           if (timeout) {
             this.currentTipTimeout = timeout;
           } else {
             this.currentTipTimeout = this.tipTimeout;
           }
+        },
+        announce(msg, banner) {
+          // The banners mount already filled, which screen readers skip, so mirror them into live regions that are always present.
+          const region = ANNOUNCEMENT_REGIONS[banner];
+          const text = new DOMParser().parseFromString(String(msg || ''), 'text/html').body.textContent;
+          // Clear, then refill after a real delay so a repeated message is still a change and gets read again.
+          this.clearAnnouncement(region);
+          this.announcedBanners[region] = banner;
+          this.announceTimers[region] = setTimeout(() => {
+            // Hidden again before the text lands (even in the same tick, which no watcher sees), so stay silent.
+            if (!this[banner]) return;
+            this.exposeAnnouncementsToModals();
+            this[region] = text;
+          }, ANNOUNCE_DELAY_MS);
+        },
+        clearAnnouncement(region) {
+          clearTimeout(this.announceTimers[region]);
+          this[region] = '';
+        },
+        clearClosedAnnouncements() {
+          // Once the banner a region is reading closes, drop its text so browse mode doesn't find a stale message.
+          // Clearing is silent; refilling with a still-open sibling's text would read it again.
+          Object.entries(this.announcedBanners).forEach(([region, banner]) => {
+            if (!this[banner]) this.clearAnnouncement(region);
+          });
+        },
+        exposeAnnouncementsToModals() {
+          // Some browsers hide live regions outside an open aria-modal element, so the topmost open one owns them; an id may have only one owner.
+          const modals = [...document.querySelectorAll('[aria-modal="true"]')];
+          const owner = modals.filter(modal => modal.closest('.v-overlay')?.classList.contains('v-overlay--active')).at(-1);
+          modals.forEach(modal => {
+            const owns = (modal.getAttribute('aria-owns') || '').split(' ').filter(id => id && !ANNOUNCEMENT_REGION_IDS.includes(id));
+            if (modal === owner) owns.push(...ANNOUNCEMENT_REGION_IDS);
+            if (owns.length) {
+              modal.setAttribute('aria-owns', owns.join(' '));
+            } else {
+              modal.removeAttribute('aria-owns');
+            }
+          });
+        },
+        muteSnackbarLiveRegion(vnode) {
+          // The announce() regions already read banners; Vuetify's own snackbar region would read them again, piece by piece.
+          vnode.el?.querySelectorAll('.v-snackbar__content[aria-live]').forEach(el => el.setAttribute('aria-live', 'off'));
         },
         showDisclaimer(msg, title, closeButton, storageKey) {
           const saved = localStorage.getItem(storageKey);
@@ -1850,12 +1945,6 @@ $(document).ready(function () {
         canReadInvestigations(user = null) {
           return this.canReadOnionAi(user);
         },
-        canWriteOwnMemories(user = null) {
-          return this.canWriteOnionAi(user);
-        },
-        canWriteAllMemories(user = null) {
-          return this.isUserAdmin(user);
-        },
         isMyUser(user) {
           return user != null && this.user != null && user.id == this.user.id;
         },
@@ -1867,6 +1956,9 @@ $(document).ready(function () {
           if (!user) return false;
 
           return user.roles.indexOf(role) != -1;
+        },
+        userHasPerm(permission) {
+          return this.permissions.includes(permission);
         },
         updateStatus(status) {
           if (status) {
@@ -1901,13 +1993,18 @@ $(document).ready(function () {
         },
         onAlarmDelete(payload) {
           const alarmId = typeof payload === 'string' ? payload : payload?.alarmId;
+          this.removeAlarmStates(alarmId, payload?.gridId);
+        },
+        onAlarmStatesReset(payload) {
+          this.removeAlarmStates(payload?.alarmId, payload?.gridId);
+        },
+        removeAlarmStates(alarmId, gridId) {
           if (!alarmId) return;
-          const gridId = typeof payload === 'object' && payload.gridId !== undefined && payload.gridId !== null ? payload.gridId : null;
           if (this.alarmStates && this.alarmStates.length > 0) {
             const initialLen = this.alarmStates.length;
             this.alarmStates = this.alarmStates.filter(s => {
               if (s.alarmId !== alarmId) return true;
-              if (gridId !== null && (s.gridId || LOCAL_GRID_ID) !== (gridId || LOCAL_GRID_ID)) return true;
+              if (gridId !== undefined && gridId !== null && (s.gridId || LOCAL_GRID_ID) !== (gridId || LOCAL_GRID_ID)) return true;
               return false;
             });
             if (this.alarmStates.length !== initialLen) {
@@ -2065,6 +2162,14 @@ $(document).ready(function () {
           }
           return false;
         },
+        isAssistantUnhealthy() {
+          return this.assistantStatus === ASSISTANT_STATUS_FAULT;
+        },
+        showAssistantFault() {
+          if (this.isAssistantUnhealthy()) {
+            this.showError(this.i18n.assistantStatusFault);
+          }
+        },
         isUnhealthy() {
           for (gridId in this.statusByGridId) {
             if (this.isGridUnhealthy(gridId)) {
@@ -2092,7 +2197,7 @@ $(document).ready(function () {
           return this.isNewGridAlert(gridId) || this.isGridUnhealthy(gridId) || this.isGridDetectionsUnhealthy(gridId);
         },
         isAttentionNeeded() {
-          return this.isNewAlert() || this.isUnhealthy() || this.isDetectionsUnhealthy() || !this.connected || this.reconnecting;
+          return this.isNewAlert() || this.isUnhealthy() || this.isDetectionsUnhealthy() || this.isAssistantUnhealthy() || !this.connected || this.reconnecting;
         },
         isMaximized() {
           return this.maximizedTarget != null;

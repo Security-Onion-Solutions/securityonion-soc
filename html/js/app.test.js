@@ -371,15 +371,6 @@ test('isUserAdmin', async () => {
   expect(app.isUserAdmin()).toBe(true);
 });
 
-test('memory write permissions mirror the built-in roles', () => {
-  const role = (r) => ({ id: '123', roles: [r] });
-  expect(app.canWriteOwnMemories(role('analyst'))).toBe(true);
-  expect(app.canWriteOwnMemories(role('superuser'))).toBe(true);
-  expect(app.canWriteOwnMemories(role('auditor'))).toBe(false);
-  expect(app.canWriteAllMemories(role('superuser'))).toBe(true);
-  expect(app.canWriteAllMemories(role('analyst'))).toBe(false);
-});
-
 test('Onion AI permissions mirror the built-in roles', () => {
   const role = (r) => ({ id: '123', roles: [r] });
   for (const r of ['analyst', 'auditor', 'superuser']) {
@@ -406,6 +397,15 @@ test('isMyUser', () => {
   expect(app.isMyUser()).toBe(false);
 });
 
+test('userHasPerm', () => {
+  expect(app.userHasPerm('config/write')).toBe(false);
+
+  app.permissions = ['cases/read', 'config/write'];
+  expect(app.userHasPerm('config/write')).toBe(true);
+  expect(app.userHasPerm('config/read')).toBe(false);
+  app.permissions = [];
+});
+
 test('loadServerSettings', async () => {
   app.subgrids = [];
   app.gridInfo = {};
@@ -425,10 +425,19 @@ test('loadServerSettings', async () => {
     },
     elasticVersion: 'myElasticVersion',
     timezones: ['UTC'],
-    userId: 'myUserId'
+    userId: 'myUserId',
+    assistantStatus: 'fault',
+    permissions: ['cases/read', 'config/write'],
+  };
+
+  let permittedInCallback = null;
+  app.parameterSection = 'casesEnabled';
+  app.parameterCallback = () => {
+    permittedInCallback = app.userHasPerm('config/write');
   };
 
   expect(app.casesEnabled).toBe(false);
+  const faviconSpy = jest.spyOn(app, 'setFavicon');
   expect(app.detectionsEnabled).toBe(false);
   const getElementByIdMock = global.document.getElementById = jest.fn().mockReturnValueOnce(true);
   resetPapi();
@@ -453,6 +462,35 @@ test('loadServerSettings', async () => {
   expect(app.detectionsEnabled).toBe(true);
   expect(app.papi.defaults.headers.common['X-Srv-Token']).toBe('xyz');
   expect(app.gridInfo['']).toBe(fakeInfo);
+  expect(app.assistantStatus).toBe('fault');
+  expect(faviconSpy).toHaveBeenCalled();
+  faviconSpy.mockRestore();
+  expect(permittedInCallback).toBe(true);
+
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  app.loadServerSettingsTime = 0;
+  resetPapi();
+  mockPapi("get", {data: {...fakeInfo, permissions: ['cases/read', 'config/read']}});
+  await app.loadServerSettings(true);
+  expect(app.userHasPerm('config/write')).toBe(false);
+  expect(app.userHasPerm('config/read')).toBe(true);
+  app.permissions = [];
+  app.assistantStatus = null;
+});
+
+test('a failed background info refresh keeps the permission list', async () => {
+  app.permissions = ['automations/read', 'assistant/read'];
+  app.loadServerSettingsTime = 0;
+  global.document.getElementById = jest.fn().mockReturnValueOnce(true);
+  resetPapi();
+  const get = mockPapi("get", null, new Error('boom'));
+
+  await app.loadServerSettings(true);
+
+  expect(get).toHaveBeenCalled();
+  expect(app.permissions).toEqual(['automations/read', 'assistant/read']);
+  expect(app.userHasPerm('automations/read')).toBe(true);
+  app.permissions = [];
 });
 
 test('localizeMessage', () => {
@@ -991,6 +1029,19 @@ test('isDetectionEngineStatusUnhealthy', () => {
   expect(app.isDetectionEngineStatusUnhealthy('unknown')).toBe(false);
 });
 
+test('showAssistantFault shows the error banner only during a fault', () => {
+  const showErrorMock = mockShowError();
+
+  app.assistantStatus = 'ok';
+  app.showAssistantFault();
+  expect(showErrorMock).not.toHaveBeenCalled();
+
+  app.assistantStatus = 'fault';
+  app.showAssistantFault();
+  expect(showErrorMock).toHaveBeenCalledWith(app.i18n.assistantStatusFault);
+  app.assistantStatus = null;
+});
+
 test('isAttentionNeeded', () => {
   app.connected = true;
   app.statusByGridId = {};
@@ -1041,6 +1092,15 @@ test('isAttentionNeeded', () => {
   app.statusByGridId[''].detections.elastalert.syncFailure = true;
   expect(app.isAttentionNeeded()).toBe(true);
   app.statusByGridId[''].detections.elastalert.syncFailure = false;
+
+  // Attention when Onion AI reports a fault
+  app.assistantStatus = 'fault';
+  expect(app.isAssistantUnhealthy()).toBe(true);
+  expect(app.isAttentionNeeded()).toBe(true);
+  app.assistantStatus = 'unknown';
+  expect(app.isAssistantUnhealthy()).toBe(false);
+  expect(app.isAttentionNeeded()).toBe(false);
+  app.assistantStatus = null;
 
   // Attention when active alarm exists
   app.statusByGridId['subgrid1'] = {
@@ -1151,6 +1211,205 @@ test('showWarning', () => {
 
   expect(app.warning).toBe(true);
   expect(app.warningMessage.length).toBe(longString.length);
+});
+
+test('announce', () => {
+  jest.useFakeTimers();
+  app.error = true;
+  app.warning = true;
+  app.tip = true;
+
+  app.alertAnnouncement = 'Same & link';
+  app.announce('<b>Same</b> &amp; <a href="#">link</a>', 'error');
+  expect(app.alertAnnouncement).toBe(''); // cleared before the new text so repeats are re-read
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Same & link');
+
+  // A newer message replaces one still pending, even from the other banner sharing the region.
+  app.announce('first', 'error');
+  app.announce('second', 'warning');
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('second');
+
+  // Regions are independent.
+  app.announce('status', 'tip');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('status');
+  expect(app.alertAnnouncement).toBe('second');
+
+  app.announce(null, 'tip');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('');
+
+  app.announce(42, 'tip');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('42');
+
+  // Hidden in the same tick, so no watcher ever runs: the timer itself stays silent.
+  app.announce('hidden', 'warning');
+  app.warning = false;
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('');
+
+  app.error = false;
+  app.tip = false;
+  jest.useRealTimers();
+});
+
+test('muteSnackbarLiveRegion', () => {
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = '<div class="v-snackbar__content" role="status" aria-live="polite">msg</div><div role="status">other</div>';
+
+  app.muteSnackbarLiveRegion({ el: wrapper });
+
+  const content = wrapper.querySelector('.v-snackbar__content');
+  expect(content.getAttribute('role')).toBe('status'); // kept: e2e tests select snackbars by it
+  expect(content.getAttribute('aria-live')).toBe('off');
+  expect(content.textContent).toBe('msg');
+  expect(wrapper.lastChild.hasAttribute('aria-live')).toBe(false);
+
+  expect(() => app.muteSnackbarLiveRegion({ el: null })).not.toThrow();
+});
+
+test('exposeAnnouncementsToModals', () => {
+  const owns = (id) => document.getElementById(id).getAttribute('aria-owns');
+
+  // A lower dialog that owned the regions, the loading overlay's modal on top, and one still fading out.
+  document.body.innerHTML =
+    '<div id="d1" class="v-overlay v-overlay--active" aria-modal="true" aria-owns="x alert-announcement status-announcement"></div>' +
+    '<div class="v-overlay v-overlay--active"><div id="d2" aria-modal="true"></div></div>' +
+    '<div id="d3" class="v-overlay" aria-modal="true" aria-owns="alert-announcement"></div>' +
+    '<div id="d4" class="v-overlay v-overlay--active" aria-modal="false"></div>';
+
+  app.exposeAnnouncementsToModals();
+  app.exposeAnnouncementsToModals();
+
+  expect(owns('d1')).toBe('x'); // other owned ids are kept
+  expect(owns('d2')).toBe('alert-announcement status-announcement');
+  expect(document.getElementById('d3').hasAttribute('aria-owns')).toBe(false);
+  expect(document.getElementById('d4').hasAttribute('aria-owns')).toBe(false);
+
+  // Once the top modal closes, ownership moves back down.
+  document.getElementById('d2').parentElement.classList.remove('v-overlay--active');
+  app.exposeAnnouncementsToModals();
+  expect(owns('d1')).toBe('x alert-announcement status-announcement');
+  expect(document.getElementById('d2').hasAttribute('aria-owns')).toBe(false);
+
+  // No open modal: nothing owns them.
+  document.body.innerHTML = '<div id="d5" class="v-overlay" aria-modal="true" aria-owns="status-announcement"></div>';
+  app.exposeAnnouncementsToModals();
+  expect(document.getElementById('d5').hasAttribute('aria-owns')).toBe(false);
+
+  document.body.innerHTML = '';
+});
+
+test('clearClosedAnnouncements', () => {
+  jest.useFakeTimers();
+  const show = (banner, text) => {
+    app[banner] = true;
+    app.announce(text, banner);
+    jest.runAllTimers();
+  };
+
+  // Error and warning share a region; closing the one not being read keeps the text.
+  show('error', 'err');
+  show('warning', 'warn');
+  show('tip', 'tip');
+  app.error = false;
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('warn');
+  expect(app.statusAnnouncement).toBe('tip');
+  app.warning = false;
+  app.clearClosedAnnouncements();
+  expect(app.alertAnnouncement).toBe('');
+
+  // Closing the one being read clears it, even though the error stays open.
+  show('error', 'err');
+  show('warning', 'warn');
+  app.warning = false;
+  app.clearClosedAnnouncements();
+  expect(app.error).toBe(true);
+  expect(app.alertAnnouncement).toBe('');
+  expect(app.statusAnnouncement).toBe('tip');
+  app.error = false;
+
+  app.tip = false;
+  app.clearClosedAnnouncements();
+  expect(app.statusAnnouncement).toBe('');
+
+  // Same on the status region: info read over an open tip, then closed.
+  show('tip', 'tip');
+  show('info', 'info');
+  app.info = false;
+  app.clearClosedAnnouncements();
+  expect(app.statusAnnouncement).toBe('');
+
+  // startLoading() hides the error before its text lands; nothing is read.
+  show('error', 'old');
+  app.announce('gone', 'error');
+  app.startLoading();
+  jest.runAllTimers();
+  expect(app.error).toBe(false);
+  expect(app.alertAnnouncement).toBe('');
+
+  app.tip = false;
+  app.loading = false;
+  jest.useRealTimers();
+});
+
+test('banner flags are watched to clear closed announcements', () => {
+  const watch = app.$options.watch;
+  ['error', 'warning', 'info', 'tip'].forEach(banner => {
+    expect(watch[banner]).toBe('clearClosedAnnouncements');
+  });
+});
+
+test('announce exposes regions to open modals', () => {
+  jest.useFakeTimers();
+  document.body.innerHTML = '<div id="dlg" class="v-overlay v-overlay--active" aria-modal="true"></div>';
+
+  app.error = true;
+  app.announce('in a dialog', 'error');
+  expect(document.getElementById('dlg').hasAttribute('aria-owns')).toBe(false);
+  jest.runAllTimers();
+  expect(document.getElementById('dlg').getAttribute('aria-owns')).toBe('alert-announcement status-announcement');
+  expect(app.alertAnnouncement).toBe('in a dialog');
+
+  app.error = false;
+  document.body.innerHTML = '';
+  jest.useRealTimers();
+});
+
+test('banner helpers announce to screen readers', () => {
+  jest.useFakeTimers();
+  app.alertAnnouncement = '';
+  app.statusAnnouncement = '';
+  const showError = app.showError;
+  app.showError = global.origShowError || app.showError;
+
+  app.showError('Something failed');
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Something failed');
+
+  app.showWarning('<i>Careful</i>', true);
+  jest.runAllTimers();
+  expect(app.alertAnnouncement).toBe('Careful');
+
+  app.showInfo('Heads up');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('Heads up');
+
+  app.showTip('Saved');
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe('Saved');
+
+  app.showError({ name: 'CanceledError' });
+  jest.runAllTimers();
+  expect(app.statusAnnouncement).toBe(app.i18n.requestCanceled);
+  expect(app.alertAnnouncement).toBe('Careful');
+
+  app.showError = showError;
+  jest.useRealTimers();
 });
 
 test('hasSubgrids', () => {
@@ -2369,5 +2628,193 @@ describe('applyDateRangePickerA11y', () => {
     today.focus();
     pressKey(today, 'Enter');
     expect(picker.hide).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('onLocationUpdated gridId', () => {
+  beforeEach(() => {
+    app.checkSubgridSelectorEnabled = () => true;
+    app.selectedGridId = 'sub';
+  });
+
+  test('empty gridId selects the local grid', () => {
+    app.onLocationUpdated({ query: { gridId: '' } });
+    expect(app.selectedGridId).toBe('');
+  });
+
+  test('missing or bare gridId leaves the selection', () => {
+    app.onLocationUpdated({ query: {} });
+    expect(app.selectedGridId).toBe('sub');
+    app.onLocationUpdated({ query: { gridId: null } });
+    expect(app.selectedGridId).toBe('sub');
+  });
+
+  test('named gridId selects that grid', () => {
+    app.onLocationUpdated({ query: { gridId: 'abc' } });
+    expect(app.selectedGridId).toBe('abc');
+  });
+});
+
+test.each([
+  ['missing', undefined, false, false],
+  ['queued', { state: 'queued' }, true, false],
+  ['running', { state: 'running' }, true, false],
+  ['running with a stopper', { state: 'running', stoppedBy: 'admin-1' }, true, true],
+  ['stopped', { state: 'stopped', stoppedBy: 'admin-1' }, false, false],
+  ['succeeded', { state: 'succeeded' }, false, false],
+])('a %s automation run: in flight and stopping', (_, run, inFlight, stopping) => {
+  expect(app.automationRunInFlight(run)).toBe(inFlight);
+  expect(app.automationRunStopping(run)).toBe(stopping);
+});
+
+test('stopAutomationRun posts the named run with the turn-off choice', async () => {
+  const post = mockPapi('post', {});
+  await app.stopAutomationRun('a/1', 'r 2', true);
+  expect(post).toHaveBeenCalledWith('assistant/automations/a%2F1/runs/r%202/stop', { disable: true });
+});
+
+test('takeClosedStopRequests returns and removes only the runs no longer in flight', () => {
+  const requested = { r1: 'Alert Triage', r2: 'Nightly' };
+  expect(app.takeClosedStopRequests(requested, ['r2'])).toEqual(['Alert Triage']);
+  expect(requested).toEqual({ r2: 'Nightly' });
+  expect(app.takeClosedStopRequests(requested, ['r2'])).toEqual([]);
+});
+
+test('alarm:states-reset is subscribed separately from alarm:delete', async () => {
+  app.socket = {};
+  app.subscriptions = [];
+  stubServerSettings({});
+  await app.loadServerSettings();
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm' },
+  ];
+
+  expect(app.subscriptions['alarm:states-reset']).toEqual([app.onAlarmStatesReset]);
+  expect(app.subscriptions['alarm:delete']).toEqual([app.onAlarmDelete]);
+
+  app.subscriptions['alarm:states-reset'][0].call(app, { alarmId: 'alarm-1' });
+
+  expect(app.alarmStates).toEqual([{ alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm' }]);
+  expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  expect(app.setFavicon).toHaveBeenCalledTimes(1);
+  expect(app.updateTitle).toHaveBeenCalledTimes(1);
+});
+
+test('onAlarmStatesReset clears only that alarm states and scopes by gridId', () => {
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+    { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ];
+
+  app.onAlarmStatesReset({ alarmId: 'alarm-1', gridId: '' });
+  expect(app.alarmStates).toEqual([
+    { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ]);
+  expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  expect(app.setFavicon).toHaveBeenCalledTimes(1);
+  expect(app.updateTitle).toHaveBeenCalledTimes(1);
+
+  app.onAlarmStatesReset({ alarmId: 'alarm-1' });
+  expect(app.alarmStates).toEqual([
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ]);
+  expect(app.updateStatus).toHaveBeenCalledTimes(2);
+  expect(app.setFavicon).toHaveBeenCalledTimes(2);
+  expect(app.updateTitle).toHaveBeenCalledTimes(2);
+});
+
+test('onAlarmStatesReset ignores bad payloads and untouched alarms', () => {
+  app.updateStatus = jest.fn();
+  app.setFavicon = jest.fn();
+  app.updateTitle = jest.fn();
+  app.alarmStates = [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+  ];
+
+  app.onAlarmStatesReset(null);
+  app.onAlarmStatesReset({});
+  app.onAlarmStatesReset({ gridId: 'subgrid1' });
+  app.onAlarmStatesReset({ alarmId: 'alarm-missing' });
+
+  expect(app.alarmStates).toHaveLength(1);
+  expect(app.updateStatus).not.toHaveBeenCalled();
+  expect(app.setFavicon).not.toHaveBeenCalled();
+  expect(app.updateTitle).not.toHaveBeenCalled();
+});
+
+describe('removeAlarmStates', () => {
+  const originalStates = () => [
+    { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+    { alarmId: 'alarm-1', nodeId: 'node-9', status: 'alarm' },
+    { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+    { alarmId: 'alarm-1', nodeId: 'node-3', status: 'alarm', gridId: 'subgrid2' },
+    { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+  ];
+
+  beforeEach(() => {
+    app.updateStatus = jest.fn();
+    app.setFavicon = jest.fn();
+    app.updateTitle = jest.fn();
+    app.alarmStates = originalStates();
+  });
+
+  test('missing alarmId removes nothing', () => {
+    app.removeAlarmStates();
+    app.removeAlarmStates('');
+    app.removeAlarmStates(null, 'subgrid1');
+    expect(app.alarmStates).toEqual(originalStates());
+    expect(app.updateStatus).not.toHaveBeenCalled();
+  });
+
+  test('undefined or null gridId clears the alarm from every grid', () => {
+    app.removeAlarmStates('alarm-1');
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(1);
+
+    app.alarmStates = originalStates();
+    app.removeAlarmStates('alarm-1', null);
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(2);
+  });
+
+  test('empty gridId clears only the local grid', () => {
+    app.removeAlarmStates('alarm-1', '');
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-1', nodeId: 'node-2', status: 'alarm', gridId: 'subgrid1' },
+      { alarmId: 'alarm-1', nodeId: 'node-3', status: 'alarm', gridId: 'subgrid2' },
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('named gridId clears only that subgrid', () => {
+    app.removeAlarmStates('alarm-1', 'subgrid1');
+    expect(app.alarmStates).toEqual([
+      { alarmId: 'alarm-1', nodeId: 'node-1', status: 'alarm', gridId: '' },
+      { alarmId: 'alarm-1', nodeId: 'node-9', status: 'alarm' },
+      { alarmId: 'alarm-1', nodeId: 'node-3', status: 'alarm', gridId: 'subgrid2' },
+      { alarmId: 'alarm-2', nodeId: 'node-1', status: 'alarm', gridId: 'subgrid1' },
+    ]);
+    expect(app.updateStatus).toHaveBeenCalledTimes(1);
+  });
+
+  test('no-op when the alarm has no states on the target grid', () => {
+    app.removeAlarmStates('alarm-missing', 'subgrid1');
+    app.removeAlarmStates('alarm-2', 'subgrid2');
+    expect(app.alarmStates).toEqual(originalStates());
+    expect(app.updateStatus).not.toHaveBeenCalled();
   });
 });

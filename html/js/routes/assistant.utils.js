@@ -281,6 +281,9 @@ Object.assign(assistantRouteForUtils.component.methods, (function() {
             'query_cases',
             'query_detections',
             'query_reports',
+            'query_notifications',
+            'list_destinations',
+            'list_schedules',
           ].includes(toolName) ||
           /^delegate_to_.+$/.test(toolName)
         )
@@ -345,6 +348,10 @@ Object.assign(assistantRouteForUtils.component.methods, (function() {
     },
     showAutomatedAgentsPill() {
       return this.canSeeAutomatedAgents() && !!this.automatedAgents;
+    },
+    automatedAgentsAriaLabel() {
+      const label = this.i18n.agentMonitorAutomatedAgents + ' - ' + this.automatedAgentsSummary();
+      return this.$root.isAssistantUnhealthy() ? label + '. ' + this.i18n.assistantStatusFault : label;
     },
     // Fetched on open and after a reconnect; pushes keep it current in between.
     async loadAutomatedAgents() {
@@ -497,13 +504,7 @@ Object.assign(assistantRouteForUtils.component.methods, (function() {
         await this.$root.papi.put(`/assistant/sessions/${sessionId}`, payload);
 
       } catch (error) {
-        let msg = error.response.data;
-        if (msg.startsWith('ERROR_SESSION_ATTACHED_TO_CASES')) { 
-          const count = (msg.replaceAll('ERROR_SESSION_ATTACHED_TO_CASES', '') + '').trim();
-          msg = this.$root.replaceActionVar(this.i18n.ERROR_SESSION_ATTACHED_TO_CASES, 'count', count);
-        }
-
-        this.$root.showError({ message: msg });
+        this.$root.showError(error.response.data);
       }
     },
     focusChatInput() {

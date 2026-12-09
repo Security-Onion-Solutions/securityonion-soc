@@ -41,6 +41,31 @@ var ErrSessionNotRoot = errors.New("ERROR_SESSION_NOT_ROOT")
 // ErrSessionNotOnAlert means the target alert does not reference the cloned session (400).
 var ErrSessionNotOnAlert = errors.New("ERROR_SESSION_NOT_ON_ALERT")
 
+// ErrSessionTagReserved means the tag is in model.ReservedSessionTags (400).
+var ErrSessionTagReserved = errors.New("ERROR_SESSION_TAG_RESERVED")
+
+// ErrSessionTagActionInvalid means the tag update action is neither add nor remove (400).
+var ErrSessionTagActionInvalid = errors.New("ERROR_SESSION_TAG_ACTION_INVALID")
+
+// ErrSessionTagInvalid means the tag is blank (400).
+var ErrSessionTagInvalid = errors.New("ERROR_SESSION_TAG_INVALID")
+
+// ErrSessionAutomationTags means the session is an automation transcript, whose tags are read-only (409).
+var ErrSessionAutomationTags = errors.New("ERROR_SESSION_AUTOMATION_TAGS")
+
+// ErrSessionTagExists means the session already has the tag being added (409).
+var ErrSessionTagExists = errors.New("ERROR_SESSION_TAG_EXISTS")
+
+// ErrSessionTagMissing means the session does not have the tag being removed (409).
+var ErrSessionTagMissing = errors.New("ERROR_SESSION_TAG_MISSING")
+
+// ErrSessionAttachedToCases means the session can't be unshared while cases reference it (409).
+var ErrSessionAttachedToCases = errors.New("ERROR_SESSION_ATTACHED_TO_CASES")
+
+// ErrInvalidAutomationParams means an automation request has an invalid param (400); wrap it to
+// name the field in the server log, since the client gets only the leading code.
+var ErrInvalidAutomationParams = errors.New("ERROR_AUTOMATION_PARAMS_INVALID")
+
 // ErrToolAlreadyResolved is returned when the targeted tool_use already has a
 // tool_result in the session's history, so approving or rejecting it again must
 // not re-execute the tool or duplicate the result. The handler maps it to 400.
@@ -62,7 +87,7 @@ type AssistantManager interface {
 	RunAgentSession(ctx context.Context, req *model.AgentSessionRequest) (*model.AgentSessionResult, error)
 	ValidateAgentSessionRequest(req *model.AgentSessionRequest) error
 	ResolveDelegationStream(ctx context.Context, childSession *model.AssistantSession, childFinalText string) (*model.StreamedTurn, error)
-	ExecuteTool(ctx context.Context, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error)
+	ExecuteTool(ctx context.Context, selector string, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error)
 	Balance(ctx context.Context, aiModel string) (*model.BalanceResponse, error)
 	Health(ctx context.Context, aiModel string) (*model.HealthResponse, error)
 	SaveAgent(ctx context.Context, originalName string, agent *model.StoredAgent) error
@@ -77,6 +102,12 @@ type AssistantManager interface {
 	ListAutomationRuns(ctx context.Context, filter *model.AutomationRunFilter) (*model.AutomationRunPage, error)
 	GetAutomationRunDetails(ctx context.Context, automationId, runId string, alertLimit int) (*model.AutomationRunDetails, error)
 	GetAutomationActivity(ctx context.Context) (*model.AutomationActivity, error)
+	// RunAutomationNow starts one run of the automation immediately, whether or not it is
+	// enabled or due, and returns the opened run.
+	RunAutomationNow(ctx context.Context, id string) (*model.AutomationRunRecord, error)
+	// StopAutomationRun stops the automation's in-flight run, if it is runId, without waiting
+	// for it to end; with disable, it stops whatever run is in flight and turns the automation off.
+	StopAutomationRun(ctx context.Context, id, runId string, disable bool) error
 	Embed(ctx context.Context, aiModel string, input []string) (*model.EmbeddingResponse, error)
 	ListMemories(ctx context.Context, filter *model.MemoryFilter) (*model.MemoryResults, error)
 	SaveMemory(ctx context.Context, mem *model.Memory) error
@@ -86,6 +117,9 @@ type AssistantManager interface {
 	DetachInvestigation(ctx context.Context, socId string, sessionId string) error
 	DetachSessionInvestigation(ctx context.Context, sessionId string) error
 	CloneSessionOntoAlert(ctx context.Context, sessionId string, socId string) (*model.AssistantSession, error)
+	UpdateSessionTag(ctx context.Context, sessionId string, tag string, present bool) error
+	// Status is model.AssistantStatusFault when the assistant needs an admin's attention.
+	Status() string
 }
 
 type AssistantAdapter interface {

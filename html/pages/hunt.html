@@ -94,9 +94,12 @@
 									</v-list>
 								</v-menu>
 							</template>
-							<template v-if="isAdvanced()" #append-inner>
-								<v-btn variant="text" id="toggle-full-query-button" :title="i18n.toggleFullQueryHelp" @click="showFullQuery = !showFullQuery" :disabled="queryAltered" :data-aid="'toggle_full_query_' + category" :aria-label="i18n.ariaToggleFullQuery">
+							<template v-if="isAdvanced() || canAddQueryToList()" #append-inner>
+								<v-btn v-if="isAdvanced()" variant="text" size="x-small" icon id="toggle-full-query-button" :title="i18n.toggleFullQueryHelp" @click="showFullQuery = !showFullQuery" :disabled="queryAltered" :data-aid="'toggle_full_query_' + category" :aria-label="i18n.ariaToggleFullQuery">
 									<v-icon>fa-ellipsis</v-icon>
+								</v-btn>
+								<v-btn v-if="canAddQueryToList()" variant="text" size="x-small" icon id="hunt-query-add-to-list" :title="i18n.queryAddToListHelp" @click="addQueryToList()" :data-aid="'query_add_to_list_' + category" :aria-label="i18n.queryAddToList">
+									<v-icon>fa-plus</v-icon>
 								</v-btn>
 							</template>
 							<template v-if="!isCategory('hunt')" #append>
@@ -142,11 +145,9 @@
 				</v-col>
 				<v-col style="flex: 0 0 auto;" class="pa-0">
 					<v-toolbar class="so-toolbar elevation-0" variant="flat">
-						<router-link v-if="createLink != ''" :to="createLink" style="text-decoration: none; cursor: 'pointer'" :data-aid="'create_new_record_' + category">
-							<v-btn variant="flat" icon class="circle-button mx-2" id="add-case-button" :title="i18n.create" :aria-label="i18n.ariaCreateNew">
-								<v-icon>fa-plus</v-icon>
-							</v-btn>
-						</router-link>
+						<v-btn v-if="createLink != ''" :to="createLink" variant="flat" icon class="circle-button mx-2" id="add-case-button" :data-aid="'create_new_record_' + category" :title="i18n.create" :aria-label="i18n.ariaCreateNew">
+							<v-icon>fa-plus</v-icon>
+						</v-btn>
 						<v-btn id="hunt" variant="flat" class="mx-2" icon :disabled="loading()" :color="huntPending ? 'light-green' : (autoRefreshInterval ? 'icon' : 'primary')" @click.stop="hunt" :data-aid="'run_query_' + category" :aria-label="i18n.ariaHunt">
 							<v-icon v-if="isCategory('hunt') && !autoRefreshInterval" :title="i18n.hunt" color="button_icon_color">fa-crosshairs</v-icon>
 							<v-icon v-if="!isCategory('hunt') && !autoRefreshInterval" :title="i18n.refresh" color="button_icon_color">fa-sync</v-icon>
@@ -382,7 +383,7 @@
 													</v-btn>
 													<v-btn id="aiInvestigateButton" v-if="investigateEnabled && $root.canReadInvestigations() && item['rule.uuid']" variant="text" size="x-small" icon
 														@click="startAIInvestigation(item, $event)" @auxclick="startAIInvestigation(item, $event)"
-														:data-aid="'groups_ai_investigate_' + category" :aria-label="'AI Investigation'">
+														:data-aid="'groups_ai_investigate_' + category" :aria-label="i18n.aiInvestigation">
 														<v-icon :title="getAIInvestigationTooltip(item)"
 															:color="getAIInvestigationButtonColor(item)">fa-microchip</v-icon>
 													</v-btn>
@@ -681,7 +682,7 @@
 											</v-btn>
 											<v-btn id="aiInvestigateButton" v-if="investigateEnabled && $root.canReadInvestigations() && item['rule.uuid']" variant="text" icon size="x-small"
 												@click="startAIInvestigation(item, $event)" @auxclick="startAIInvestigation(item, $event)"
-												:data-aid="'events_ai_investigate_' + category" :aria-label="'AI Investigation'">
+												:data-aid="'events_ai_investigate_' + category" :aria-label="i18n.aiInvestigation">
 												<v-icon :title="getAIInvestigationTooltip(item)" :color="getAIInvestigationButtonColor(item)">fa-microchip</v-icon>
 											</v-btn>
 											<v-btn id="info-button-single" v-if="item['rule.uuid'] && showDetailsPanel" variant="text" size="x-small" icon @click="highlightDetection(item['rule.uuid'], item, groupIdx)" :title="i18n.openInPanel" :aria-label="$root.replaceActionVar(i18n.displayInfo, 'display_state', (highlightedDetection && highlightedDetection.publicId === item['rule.uuid'] ? i18n.displayed : ''))">
@@ -692,12 +693,12 @@
 												<v-checkbox class="detection-selection no-details" density="compact" color="primary" @change="updateBulkSelector(item)" v-if="isMultiSelect()" v-model="item._isSelected" :aria-label="i18n.ariaBulkSelect">
 												</v-checkbox>
 											</span>
-											<router-link :to="{ name: 'case', params: {id: item.soc_id}}" class="no-print" v-if="viewEnabled && category === 'cases'" :data-aid="'events_open_' + category" :title="i18n.view" :aria-label="i18n.view">
-												<v-icon class="mr-2 theme-icon">fa-binoculars</v-icon>
-											</router-link>
-											<router-link :to="{ name: 'detection', params: {id: item.soc_id}}" class="no-print" v-if="viewEnabled && category === 'detections'" :data-aid="'events_open_' + category" :title="i18n.view" :aria-label="i18n.view">
-												<v-icon class="mr-2 theme-icon">fa-binoculars</v-icon>
-											</router-link>
+											<v-btn icon variant="text" size="x-small" :to="{ name: 'case', params: {id: item.soc_id}}" class="no-print" v-if="viewEnabled && category === 'cases'" :data-aid="'events_open_' + category" :title="i18n.view" :aria-label="i18n.view">
+												<v-icon class="theme-icon">fa-binoculars</v-icon>
+											</v-btn>
+											<v-btn icon variant="text" size="x-small" :to="{ name: 'detection', params: {id: item.soc_id}}" class="no-print" v-if="viewEnabled && category === 'detections'" :data-aid="'events_open_' + category" :title="i18n.view" :aria-label="i18n.view">
+												<v-icon class="theme-icon">fa-binoculars</v-icon>
+											</v-btn>
 										</td>
 										<td v-for="field in eventHeaders" :key="field.value" tabindex="0" @keydown.enter="toggleQuickAction($event, item, -1, field.value, item[field.value])">
 											<div :id="'events_quick_action_' + category + '_' + field.value" class="quick-action-trigger d-inline-block" @click="toggleQuickAction($event, item, -1, field.value, item[field.value])" @click="toggleQuickAction($event, item, -1, field.value, item[field.value])" :data-aid="'events_quick_action_' + category">

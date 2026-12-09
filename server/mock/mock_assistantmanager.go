@@ -219,18 +219,18 @@ func (mr *MockAssistantManagerMockRecorder) Embed(ctx, aiModel, input any) *gomo
 }
 
 // ExecuteTool mocks base method.
-func (m *MockAssistantManager) ExecuteTool(ctx context.Context, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
+func (m *MockAssistantManager) ExecuteTool(ctx context.Context, selector, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "ExecuteTool", ctx, toolName, toolReq)
+	ret := m.ctrl.Call(m, "ExecuteTool", ctx, selector, toolName, toolReq)
 	ret0, _ := ret[0].(*model.ToolResponse)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // ExecuteTool indicates an expected call of ExecuteTool.
-func (mr *MockAssistantManagerMockRecorder) ExecuteTool(ctx, toolName, toolReq any) *gomock.Call {
+func (mr *MockAssistantManagerMockRecorder) ExecuteTool(ctx, selector, toolName, toolReq any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExecuteTool", reflect.TypeOf((*MockAssistantManager)(nil).ExecuteTool), ctx, toolName, toolReq)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ExecuteTool", reflect.TypeOf((*MockAssistantManager)(nil).ExecuteTool), ctx, selector, toolName, toolReq)
 }
 
 // FilterEvents mocks base method.
@@ -416,6 +416,21 @@ func (mr *MockAssistantManagerMockRecorder) RunAgentSession(ctx, req any) *gomoc
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunAgentSession", reflect.TypeOf((*MockAssistantManager)(nil).RunAgentSession), ctx, req)
 }
 
+// RunAutomationNow mocks base method.
+func (m *MockAssistantManager) RunAutomationNow(ctx context.Context, id string) (*model.AutomationRunRecord, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "RunAutomationNow", ctx, id)
+	ret0, _ := ret[0].(*model.AutomationRunRecord)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// RunAutomationNow indicates an expected call of RunAutomationNow.
+func (mr *MockAssistantManagerMockRecorder) RunAutomationNow(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "RunAutomationNow", reflect.TypeOf((*MockAssistantManager)(nil).RunAutomationNow), ctx, id)
+}
+
 // SaveAgent mocks base method.
 func (m *MockAssistantManager) SaveAgent(ctx context.Context, originalName string, agent *model.StoredAgent) error {
 	m.ctrl.T.Helper()
@@ -513,6 +528,34 @@ func (mr *MockAssistantManagerMockRecorder) SendStream(ctx, aiModel, messages an
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "SendStream", reflect.TypeOf((*MockAssistantManager)(nil).SendStream), varargs...)
 }
 
+// Status mocks base method.
+func (m *MockAssistantManager) Status() string {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Status")
+	ret0, _ := ret[0].(string)
+	return ret0
+}
+
+// Status indicates an expected call of Status.
+func (mr *MockAssistantManagerMockRecorder) Status() *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Status", reflect.TypeOf((*MockAssistantManager)(nil).Status))
+}
+
+// StopAutomationRun mocks base method.
+func (m *MockAssistantManager) StopAutomationRun(ctx context.Context, id, runId string, disable bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "StopAutomationRun", ctx, id, runId, disable)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// StopAutomationRun indicates an expected call of StopAutomationRun.
+func (mr *MockAssistantManagerMockRecorder) StopAutomationRun(ctx, id, runId, disable any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "StopAutomationRun", reflect.TypeOf((*MockAssistantManager)(nil).StopAutomationRun), ctx, id, runId, disable)
+}
+
 // ToolInSession mocks base method.
 func (m *MockAssistantManager) ToolInSession(ctx context.Context, toolReq *model.ToolRequest, toolName string) ([]*model.Message, error) {
 	m.ctrl.T.Helper()
@@ -541,6 +584,20 @@ func (m *MockAssistantManager) ToolStreamInSession(ctx context.Context, toolReq 
 func (mr *MockAssistantManagerMockRecorder) ToolStreamInSession(ctx, toolReq, toolName any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ToolStreamInSession", reflect.TypeOf((*MockAssistantManager)(nil).ToolStreamInSession), ctx, toolReq, toolName)
+}
+
+// UpdateSessionTag mocks base method.
+func (m *MockAssistantManager) UpdateSessionTag(ctx context.Context, sessionId, tag string, present bool) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateSessionTag", ctx, sessionId, tag, present)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateSessionTag indicates an expected call of UpdateSessionTag.
+func (mr *MockAssistantManagerMockRecorder) UpdateSessionTag(ctx, sessionId, tag, present any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateSessionTag", reflect.TypeOf((*MockAssistantManager)(nil).UpdateSessionTag), ctx, sessionId, tag, present)
 }
 
 // ValidateAgentSessionRequest mocks base method.

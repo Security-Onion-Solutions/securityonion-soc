@@ -244,7 +244,7 @@ func TestAssistantCoordinator_ExecuteTool(t *testing.T) {
 
 			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
 
-			result, err := ac.ExecuteTool(ctx, tc.toolName, &model.ToolRequest{Params: json.RawMessage(tc.params)})
+			result, err := ac.ExecuteTool(ctx, "", tc.toolName, &model.ToolRequest{Params: json.RawMessage(tc.params)})
 
 			if tc.expectedError != nil {
 				assert.Error(t, err)
@@ -255,6 +255,152 @@ func TestAssistantCoordinator_ExecuteTool(t *testing.T) {
 				assert.Equal(t, tc.expectedResult, result)
 			}
 		})
+	}
+}
+
+func TestAssistantCoordinator_ExecuteTool_EmptyParams(t *testing.T) {
+	schemas := map[string]struct {
+		schema   model.JSONSchema
+		expected string
+	}{
+		"no schema":       {model.JSONSchema{}, "{}"},
+		"no required":     {model.JSONSchema{Json: &model.ToolSchema{Type: "object"}}, "{}"},
+		"required inputs": {model.JSONSchema{Json: &model.ToolSchema{Type: "object", Required: []string{"search_filter"}}}, ""},
+	}
+
+	for name, tc := range schemas {
+		for _, params := range []json.RawMessage{nil, json.RawMessage(""), json.RawMessage(" \n ")} {
+			var received json.RawMessage
+			tool := &mockTool{
+				name:   "test_tool",
+				schema: tc.schema,
+				executeFunc: func(ctx context.Context, srv *server.Server, req *model.ToolRequest) (*model.ToolResponse, error) {
+					received = req.Params
+					return &model.ToolResponse{}, nil
+				},
+			}
+			ac := &AssistantCoordinator{
+				srv:             &server.Server{},
+				FunctionLibrary: map[string]Tool{"test_tool": tool},
+			}
+			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
+
+			_, err := ac.ExecuteTool(ctx, "", "test_tool", &model.ToolRequest{Params: params})
+			assert.NoError(t, err, name)
+			assert.Equal(t, tc.expected, strings.TrimSpace(string(received)), name)
+		}
+	}
+}
+
+// One agent per grant rule; executed records the tools that ran.
+func newGrantsCoordinator(executed *[]string) *AssistantCoordinator {
+	tool := func(name string) Tool {
+		return &mockTool{name: name, executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+			*executed = append(*executed, name)
+			return &model.ToolResponse{ToolName: name}, nil
+		}}
+	}
+	analyst := tool("delegate_to_Analyst")
+
+	return &AssistantCoordinator{
+		srv: &server.Server{Config: &config.ServerConfig{ClientParams: model.ClientParameters{AssistantParams: model.AssistantParameters{
+			AvailableModels: []model.ModelParameters{{ID: "plain-model", Adapter: "MyAdapter", Enabled: true}},
+		}}}},
+		isAgentic: true,
+		agents: map[string]model.Agent{
+			"Hunter":   {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt", "Off", "Missing"}, CanDelegateTo: []string{"Analyst"}},
+			"Loner":    {Name: "Loner", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{}},
+			"Disabled": {Name: "Disabled", Enabled: false, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
+		},
+		SkillLibrary: map[string]model.Skill{
+			"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true},
+			"Off":  {Name: "Off", Tools: []string{"send_notification"}, Enabled: false},
+		},
+		FunctionLibrary: map[string]Tool{
+			"query_events":      tool("query_events"),
+			"send_notification": tool("send_notification"),
+			"create_schedule":   tool("create_schedule"),
+		},
+		DelegationLibrary: map[string]Tool{"Analyst": analyst, "delegate_to_Analyst": analyst},
+	}
+}
+
+func TestAssistantCoordinator_ExecuteTool_Grants(t *testing.T) {
+	tests := map[string]struct {
+		selector   string
+		tool       string
+		nonAgentic bool
+		granted    bool
+	}{
+		"skill grants the tool":                    {selector: "Hunter", tool: "query_events", granted: true},
+		"no skill grants the tool":                 {selector: "Hunter", tool: "create_schedule"},
+		"disabled skill grants nothing":            {selector: "Hunter", tool: "send_notification"},
+		"delegation in CanDelegateTo":              {selector: "Hunter", tool: "delegate_to_Analyst", granted: true},
+		"delegation by agent name":                 {selector: "Hunter", tool: "Analyst", granted: true},
+		"delegation outside CanDelegateTo":         {selector: "Loner", tool: "delegate_to_Analyst"},
+		"delegation by name outside CanDelegateTo": {selector: "Loner", tool: "Analyst"},
+		"disabled agent runs nothing":              {selector: "Disabled", tool: "query_events"},
+		"plain model runs every function tool":     {selector: "plain-model", tool: "create_schedule", granted: true},
+		"plain model runs no delegates":            {selector: "plain-model", tool: "delegate_to_Analyst"},
+		"deleted agent runs nothing":               {selector: "Deleted", tool: "query_events"},
+		"empty selector runs nothing":              {selector: "", tool: "query_events"},
+		"non-agentic runs every tool":              {selector: "Loner", tool: "create_schedule", nonAgentic: true, granted: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			var executed []string
+			ac := newGrantsCoordinator(&executed)
+			ac.isAgentic = !tc.nonAgentic
+			ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
+
+			result, err := ac.ExecuteTool(ctx, tc.selector, tc.tool, &model.ToolRequest{Params: json.RawMessage(`{}`)})
+
+			if tc.granted {
+				assert.NoError(t, err)
+				assert.NotNil(t, result)
+				assert.Len(t, executed, 1)
+			} else {
+				assert.ErrorIs(t, err, ErrToolNotGranted)
+				assert.Nil(t, result)
+				assert.Empty(t, executed)
+			}
+		})
+	}
+}
+
+func TestAssistantCoordinator_ToolGranted_MatchesOffered(t *testing.T) {
+	var executed []string
+	ac := newGrantsCoordinator(&executed)
+
+	// A plain model is offered the coordinator's default config, as Init builds it.
+	var err error
+	ac.toolConfig, err = buildToolConfig(ac.FunctionLibrary, nil, nil, nil)
+	assert.NoError(t, err)
+
+	for _, selector := range []string{"Hunter", "Loner", "plain-model"} {
+		config := ac.toolConfig
+		if agent, isAgent := ac.agents[selector]; isAgent {
+			req := &model.ChatRequest{}
+			assert.NoError(t, ac.setupAgent(context.Background(), req, &agent))
+			config = req.ToolConfig
+		}
+
+		offered := map[string]bool{}
+		if config != nil {
+			tc := &model.ToolConfig{}
+			assert.NoError(t, json.Unmarshal(config, tc))
+			for _, spec := range tc.Tools {
+				offered[spec.Spec.Name] = true
+			}
+		}
+
+		for name, tool := range ac.FunctionLibrary {
+			assert.Equal(t, offered[name], ac.toolGranted(selector, tool, false), "%s: %s", selector, name)
+		}
+		for name, tool := range ac.DelegationLibrary {
+			assert.Equal(t, offered[tool.GetName()], ac.toolGranted(selector, tool, true), "%s: %s", selector, name)
+		}
 	}
 }
 
@@ -1164,7 +1310,7 @@ func TestAssistantCoordinator_ToolInSession(t *testing.T) {
 				tr := cr.Messages[len(cr.Messages)-1]
 				assert.True(t, tr.ContentBlocks[0].ToolResult.IsError)
 				assert.Equal(t, "error", tr.ContentBlocks[0].ToolResult.Status)
-				assert.Equal(t, "boom", tr.ContentBlocks[0].ToolResult.Content[0].Text)
+				assert.Equal(t, web.GENERIC_ERROR_MESSAGE, tr.ContentBlocks[0].ToolResult.Content[0].Text)
 			},
 			checkSaves: func(t *testing.T, mockAssistantstore *servermock.MockAssistantstore) {
 				mockAssistantstore.EXPECT().SaveChat(gomock.Any(), gomock.Any()).Return(nil).Times(2)
@@ -1521,13 +1667,14 @@ func TestAssistantCoordinator_ToolStreamInSession_DelegationKickoffAgentName(t *
 	}
 	ac.isAgentic = true
 	ac.agents = map[string]model.Agent{
+		"Coordinator": {Name: "Coordinator", AllowedSkills: []string{}, CanDelegateTo: []string{"Test Hunter"}, Enabled: true},
 		"Test Hunter": {Name: "Test Hunter", Prompt: "hunt things", AllowedSkills: []string{}, Enabled: true},
 	}
-	ac.agentMapping = map[string]string{"Test Hunter": "test-model@MyAdapter"}
+	ac.agentMapping = map[string]string{"Coordinator": "test-model@MyAdapter", "Test Hunter": "test-model@MyAdapter"}
 
 	delegate := NewDelegateTool("Test Hunter", "Test Hunter", "an event hunting agent")
 	assert.Equal(t, "delegate_to_Test_Hunter", delegate.GetName())
-	ac.DelegationLibrary = map[string]Tool{delegate.GetName(): delegate}
+	ac.DelegationLibrary = map[string]Tool{"Test Hunter": delegate, delegate.GetName(): delegate}
 
 	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, "test-user")
 
@@ -1535,7 +1682,7 @@ func TestAssistantCoordinator_ToolStreamInSession_DelegationKickoffAgentName(t *
 		SessionId: "parent-session",
 		ToolUseId: "delegate-tooluse",
 		Params:    json.RawMessage(`{"objective":"find DNS beacons","context":"c","expected_output":"o"}`),
-		Model:     "AgentClaude@SOAI",
+		Model:     "Coordinator",
 	}, delegate.GetName())
 
 	assert.NoError(t, err)
@@ -2812,9 +2959,29 @@ func TestBuildApiKey(t *testing.T) {
 	license := `H4sIAAziJWgC/z2NW4+iQBSE/8qEV2YiCC3gGzcvKALSoONms2mgQZSbNFc3+98XZ5JJ6qFO6qs6fykcxzhs0g5TS2rOzMEHAz5YABlm+aUL9U7hoUpr1KRl8cMsPlgezrklkCa9mALlrwUXh22dNuObVUz4m12XU5ZGU5LUKEzxnwaTJkPBn9cMA1gwxVka4oLgV339Bb3Bb2jKYoyatsaEWv76/U61BNeTZaZ3ZYS/HSlDr86m7kRHqEE/B0mT4qs8nbuw6Ub6wm2eUb6wNUmQK+Q/R77J284zPDXT+dPdcRcFOEjrDd5Vea/LKwuuDgBZUazDLpk57PFuNX3VPZkTUK0EtIdkmHf0eNKGWrwLW6vnxj4k3W5XpAYnMwa5XirVZnucc9sWbV1QrfW4T7vOPaQsvc8VDrXPvSL4RyHbrOJS05HoJP1Je9SEjVMZGJxipot6iLz8qNKFMhb051otF0JM3w4mHYnyeYBzwUEQDHQYHUS1gFgY1MZktoocKMFKSmlxDe73HMbXlSQrSsjbZ4ueXc+fkOgqv9YJseX98NgwXDK2+Ix6ceRZfy88ofGQLG8UzN3xiFwZ841emhpub+LNWxCvz/Kszcx2P7K+thPVI6NwQUcLRmhZCdekz+21daPOCPNNU0vZfjazNdX0g4VuwCowUNQn5AIln547vL+y1xrcOkiaH9LHg+d7/tnVW77zN7JK63UYeD68MOx4+RRNQcCVfXYDseP5EpQKgSa4XE+wthTAtIRd6WJgtqHjHg0mvzm3ZsfZ1L//d3LBEekCAAA=`
 	licensing.Init(license)
 
-	key := buildApiKey()
+	key, err := buildApiKey(licensing.GetLicenseKey())
 
+	assert.NoError(t, err)
 	assert.Equal(t, key, "sk-46736dfccdc375085dfb8f701ea7f327860c51b4aac3629592649ae8a7bb7e29")
+}
+
+func TestBuildApiKey_NoLicenseKey(t *testing.T) {
+	tests := []struct {
+		name    string
+		license *licensing.SignedLicenseKey
+	}{
+		{name: "no license", license: nil},
+		{name: "unsigned license", license: &licensing.SignedLicenseKey{LicenseKey: &licensing.LicenseKey{}}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			key, err := buildApiKey(tt.license)
+
+			assert.ErrorIs(t, err, ErrNoLicenseKey)
+			assert.Empty(t, key)
+		})
+	}
 }
 
 func TestAssistantCoordinator_GetPrompt(t *testing.T) {
@@ -3244,6 +3411,102 @@ func TestLoadAdapters_AirgapSkipsCloudProtocols(t *testing.T) {
 			assert.Equal(t, !tt.airgap, cloudBuilt, "a skipped adapter is never constructed")
 			for _, m := range srv.Config.ClientParams.AssistantParams.AvailableModels {
 				assert.Equal(t, tt.wantEnabled[m.Selector()], m.Enabled, m.Selector())
+			}
+		})
+	}
+}
+
+func TestLoadAdapters_SkipsAdapterWithoutLicenseKey(t *testing.T) {
+	const licensedProtocol = "licensed_protocol"
+	const localProtocol = "local_protocol"
+
+	origProtocols := protocols
+	t.Cleanup(func() {
+		protocols = origProtocols
+	})
+
+	protocols = map[string]ProtocolRegistration{
+		licensedProtocol: {New: func(_ context.Context, _ *server.Server, _ map[string]any) (server.AssistantAdapter, error) {
+			return nil, ErrNoLicenseKey
+		}},
+		localProtocol: {New: func(_ context.Context, _ *server.Server, _ map[string]any) (server.AssistantAdapter, error) {
+			return &mockAdapter{protocol: localProtocol}, nil
+		}},
+	}
+
+	ctx, h := capturedLogger()
+	srv := &server.Server{
+		Context: ctx,
+		Config: &config.ServerConfig{
+			ClientParams: model.ClientParameters{
+				AssistantParams: model.AssistantParameters{
+					AvailableModels: []model.ModelParameters{
+						{ID: "a", Adapter: "licensed", Enabled: true},
+						{ID: "b", Adapter: "local", Enabled: true},
+					},
+				},
+			},
+		},
+	}
+	ac := &AssistantCoordinator{srv: srv}
+
+	ac.loadAdapters(module.ModuleConfig{
+		"adapters": []any{
+			map[string]any{"name": "licensed", "protocol": licensedProtocol},
+			map[string]any{"name": "local", "protocol": localProtocol},
+		},
+	})
+
+	assert.ElementsMatch(t, []string{"local"}, slices.Collect(maps.Keys(ac.adapters)))
+
+	available := srv.Config.ClientParams.AssistantParams.AvailableAdapters
+	if assert.Len(t, available, 1) {
+		assert.Equal(t, "local", available[0].Name)
+	}
+
+	assert.Equal(t, []string{"no license key; skipping assistant adapter that requires one"}, logMessagesAt(h, log.WarnLevel))
+	assert.Empty(t, logMessagesAt(h, log.ErrorLevel))
+
+	// Disabling its models would make validateAgentMappings log Error on every unlicensed grid.
+	for _, m := range srv.Config.ClientParams.AssistantParams.AvailableModels {
+		assert.True(t, m.Enabled, m.Selector())
+	}
+}
+
+func TestOAILicenseGate(t *testing.T) {
+	tests := []struct {
+		name          string
+		wasUnlicensed bool
+		licensed      bool
+		level         log.Level
+		message       string
+	}{
+		{name: "a lapse is logged", level: log.WarnLevel, message: "no active license with OAI enabled; scans will not start"},
+		{name: "a continuing lapse is quiet", wasUnlicensed: true},
+		{name: "a return is logged", wasUnlicensed: true, licensed: true, level: log.InfoLevel, message: "active license with OAI enabled; scans will start"},
+		{name: "a continuing license is quiet", licensed: true},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if tt.licensed {
+				licenseOAI(t)
+			} else {
+				licensing.Test(licensing.FEAT_NTF, 0, 0, "", "")
+				t.Cleanup(licensing.Shutdown)
+			}
+
+			ctx, h := capturedLogger()
+			g := oaiLicenseGate{unlicensed: tt.wasUnlicensed}
+
+			assert.Equal(t, tt.licensed, g.allows(log.FromContext(ctx), "scans"))
+			assert.Equal(t, !tt.licensed, g.unlicensed)
+
+			if tt.message == "" {
+				assert.Empty(t, h.Entries)
+			} else if assert.Len(t, h.Entries, 1) {
+				assert.Equal(t, tt.level, h.Entries[0].Level)
+				assert.Equal(t, tt.message, h.Entries[0].Message)
 			}
 		})
 	}
@@ -4119,13 +4382,16 @@ func TestBuildToolResultMessage_NilResultNoError(t *testing.T) {
 }
 
 func TestBuildToolResultMessage_Error(t *testing.T) {
-	msg := buildToolResultMessage("tooluse-2", nil, errors.New("boom"))
+	msg := buildToolResultMessage("tooluse-2", nil, errors.New("ERROR_ASSISTANT_SEARCH_FAILED: index so-case is read-only"))
 
 	tr := msg.ContentBlocks[0].ToolResult
 	assert.NotNil(t, tr)
 	assert.True(t, tr.IsError)
 	assert.Equal(t, "error", tr.Status)
-	assert.Equal(t, "boom", tr.Content[0].Text)
+	assert.Equal(t, "ERROR_ASSISTANT_SEARCH_FAILED", tr.Content[0].Text)
+
+	msg = buildToolResultMessage("tooluse-2", nil, errors.New("dial tcp 10.0.0.5:9200: connection refused"))
+	assert.Equal(t, web.GENERIC_ERROR_MESSAGE, msg.ContentBlocks[0].ToolResult.Content[0].Text)
 }
 
 func TestBuildToolResultMessage_Result(t *testing.T) {

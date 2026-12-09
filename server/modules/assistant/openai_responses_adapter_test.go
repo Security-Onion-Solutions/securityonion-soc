@@ -17,6 +17,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/detections"
+	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
 	"github.com/openai/openai-go/v3"
@@ -1176,14 +1177,14 @@ func TestConvertJSONSchemaToOpenAI(t *testing.T) {
 			want:   nil,
 		},
 		{
-			// Strict mode always emits required + additionalProperties, even with
-			// no properties (required is then the empty set).
+			// Strict mode always emits properties, required, and additionalProperties.
 			name: "simple schema with type only",
 			schema: &model.ToolSchema{
 				Type: "object",
 			},
 			want: map[string]any{
 				"type":                 "object",
+				"properties":           map[string]any{},
 				"required":             []string{},
 				"additionalProperties": false,
 			},
@@ -1219,6 +1220,7 @@ func TestConvertJSONSchemaToOpenAI(t *testing.T) {
 			},
 			want: map[string]any{
 				"type":                 "object",
+				"properties":           map[string]any{},
 				"required":             []string{},
 				"additionalProperties": false,
 			},
@@ -1253,6 +1255,7 @@ func TestConvertJSONSchemaToOpenAI(t *testing.T) {
 			},
 			want: map[string]any{
 				"type":                 "object",
+				"properties":           map[string]any{},
 				"required":             []string{},
 				"additionalProperties": false,
 			},
@@ -2162,10 +2165,11 @@ func TestOpenAIAdapter_SendMessageStream(t *testing.T) {
 				assert.Error(t, err)
 				assert.NotNil(t, resp)
 				assert.Equal(t, tt.expectedStatus, resp.StatusCode)
-				// Read body to verify the real error rides in a parseable SSE error event.
+				// Read body to verify the error rides in a parseable SSE error event, without its detail.
 				body := readResponseBody(t, resp)
 				assert.Contains(t, body, `"type":"error"`)
-				assert.Contains(t, body, "stream connection failed")
+				assert.Contains(t, body, web.GENERIC_ERROR_MESSAGE)
+				assert.NotContains(t, body, "stream connection failed")
 				return
 			}
 
@@ -2311,4 +2315,18 @@ func TestOpenAIResponsesAdapter_SendMessage_MaxTokens(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestConvertToolConfigToOpenAI_NoInputTool(t *testing.T) {
+	tools := convertToolConfigToOpenAI(&model.ChatRequest{ToolConfig: toolConfigFor(&ListDestinationsTool{})})
+
+	require.Len(t, tools, 1)
+	require.NotNil(t, tools[0].OfFunction)
+	assert.Equal(t, "list_destinations", tools[0].OfFunction.Name)
+	assert.Equal(t, map[string]any{
+		"type":                 "object",
+		"properties":           map[string]any{},
+		"required":             []string{},
+		"additionalProperties": false,
+	}, tools[0].OfFunction.Parameters)
 }

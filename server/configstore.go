@@ -54,6 +54,12 @@ type ConfigSettingCallbackRegistrar interface {
 	RegisterConfigSettingCallback(settingID string, handler ConfigSettingCallbackHandler)
 }
 
+// StrictSettingsReader is implemented by a Configstore that can report a failed database
+// load, which GetSettings hides by falling back to the yaml settings alone.
+type StrictSettingsReader interface {
+	GetSettingsStrict(ctx context.Context, advanced bool) ([]*model.Setting, error)
+}
+
 type AdminConfigstore interface {
 	SyncSettings(ctx context.Context) error
 	SyncModule(ctx context.Context, module string, force bool) error

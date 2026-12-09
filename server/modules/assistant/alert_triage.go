@@ -38,7 +38,18 @@ var (
 	// The session ended without a report: truncated, or nothing in its final text.
 	ErrAlertTriageNoReport      = errors.New("ERROR_ALERT_TRIAGE_NO_REPORT")
 	ErrAlertTriageAlertNotFound = errors.New("ERROR_ALERT_TRIAGE_ALERT_NOT_FOUND")
+
+	// Params the UI can't check itself get their own code, so the admin knows which to fix.
+	ErrAlertTriageFilterInvalid  error = &alertTriageParamError{"ERROR_AUTOMATION_FILTER_INVALID"}
+	ErrAlertTriageGroupByInvalid error = &alertTriageParamError{"ERROR_AUTOMATION_GROUPBY_INVALID"}
+	ErrAlertTriageFloorInvalid   error = &alertTriageParamError{"ERROR_AUTOMATION_FLOOR_INVALID"}
 )
+
+// alertTriageParamError is an invalid param that is still an ErrInvalidAutomationParams.
+type alertTriageParamError struct{ code string }
+
+func (e *alertTriageParamError) Error() string { return e.code }
+func (e *alertTriageParamError) Unwrap() error { return ErrInvalidAutomationParams }
 
 // AlertTriageKind groups unprocessed alerts, investigates the latest alert of each group in a
 // headless session, and records that session on every alert in the group.
@@ -132,27 +143,27 @@ func parseAlertTriageParams(raw json.RawMessage) (*alertTriageParams, error) {
 	}
 
 	if len(params.GroupBy) == 0 {
-		return nil, fmt.Errorf("%w: groupBy requires at least one field", ErrInvalidAutomationParams)
+		return nil, fmt.Errorf("%w: groupBy requires at least one field", ErrAlertTriageGroupByInvalid)
 	}
 
 	for i, field := range params.GroupBy {
 		field = strings.TrimSpace(field)
 
 		if field == "" || strings.ContainsAny(field, " \t\r\n|\"'") || strings.HasPrefix(field, "-") || strings.Trim(field, "*") == "" {
-			return nil, fmt.Errorf("%w: groupBy field %q is not a field name", ErrInvalidAutomationParams, field)
+			return nil, fmt.Errorf("%w: groupBy field %q is not a field name", ErrAlertTriageGroupByInvalid, field)
 		}
 
 		params.GroupBy[i] = field
 	}
 
 	if err := model.NewQuery().Parse("tags:alert | groupby " + strings.Join(params.GroupBy, " ")); err != nil {
-		return nil, fmt.Errorf("%w: groupBy: %v", ErrInvalidAutomationParams, err)
+		return nil, fmt.Errorf("%w: groupBy: %v", ErrAlertTriageGroupByInvalid, err)
 	}
 
 	params.Filter = strings.TrimSpace(params.Filter)
 	if params.Filter != "" {
 		if err := model.ValidateAlertTriageSearch(params.Filter); err != nil {
-			return nil, fmt.Errorf("%w: filter: %v", ErrInvalidAutomationParams, err)
+			return nil, fmt.Errorf("%w: filter: %v", ErrAlertTriageFilterInvalid, err)
 		}
 	}
 
@@ -174,7 +185,7 @@ func parseAlertTriageParams(raw json.RawMessage) (*alertTriageParams, error) {
 	if params.Floor != "" {
 		floor, err := time.Parse(time.RFC3339, params.Floor)
 		if err != nil {
-			return nil, fmt.Errorf("%w: floor must be a date and time such as 2026-10-01T00:00:00Z: %v", ErrInvalidAutomationParams, err)
+			return nil, fmt.Errorf("%w: floor must be a date and time such as 2026-10-01T00:00:00Z: %v", ErrAlertTriageFloorInvalid, err)
 		}
 
 		params.floor = floor
@@ -274,7 +285,9 @@ func (r *alertTriageRun) reclaim(ctx context.Context) {
 	logger := log.FromContext(ctx)
 
 	for _, item := range r.run.OpenItems {
-		if shuttingDown(ctx) {
+		// Any cancel, not only shutdown: a Stop must not replay the rest, and charge the stopped
+		// run for their failures. An apply already started keeps its detached write.
+		if ctx.Err() != nil {
 			return
 		}
 
@@ -866,12 +879,13 @@ func decodeAlertTriageCheckpoint(item *model.AutomationWorkItem) (*alertTriagePa
 }
 
 // gone handles a held item the store no longer has: routine after a params change, which sweeps
-// the run's pending and running work, and a defect otherwise.
+// the run's pending and running work, and a defect otherwise. A stopped run is excused too: a
+// params save after the Stop sweeps that run's items the same way.
 func (r *alertTriageRun) gone(ctx context.Context, item *model.AutomationWorkItem) error {
 	logger := log.FromContext(ctx).WithField("workItemId", item.Id)
 
-	if errors.Is(context.Cause(ctx), ErrAutomationParamsChanged) {
-		logger.Info("alert triage item was swept by a params change; nothing recorded")
+	if deliberateAutomationCancel(ctx) {
+		logger.Info("alert triage item was swept after its run was cancelled; nothing recorded")
 
 		return nil
 	}

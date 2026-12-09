@@ -40,7 +40,7 @@ routes.push({ path: '/grid', name: 'grid', component: {
       { title: this.$root.i18n.trafficManInAbbr, value: 'trafficManInMbs', align: ' d-none d-xl-table-cell', metricsEnabled: true },
       { title: this.$root.i18n.trafficManOutAbbr, value: 'trafficManOutMbs', align: ' d-none d-xl-table-cell', metricsEnabled: true },
       { title: this.$root.i18n.trafficMonInAbbr, value: 'trafficMonInMbs', align: ' d-none d-xl-table-cell', moreColumns: true, metricsEnabled: true },
-      { title: this.$root.i18n.trafficMonInDropsAbbr, value: 'trafficMonInDropsMbs', align: ' d-none d-xl-table-cell', moreColumns: true, metricsEnabled: true },
+      { title: this.$root.i18n.trafficMonInDropsAbbr, value: 'trafficMonInDropsPps', align: ' d-none d-xl-table-cell', moreColumns: true, metricsEnabled: true },
       { title: this.$root.i18n.captureLossAbbr, value: 'captureLossPct', align: ' d-none d-xl-table-cell', moreColumns: true, metricsEnabled: true },
       { title: this.$root.i18n.zeekLossAbbr, value: 'zeekLossPct', align: ' d-none d-xl-table-cell', moreColumns: true, metricsEnabled: true },
       { title: this.$root.i18n.suricataLossAbbr, value: 'suriLossPct', align: ' d-none d-xl-table-cell', moreColumns: true, metricsEnabled: true },
@@ -222,9 +222,32 @@ routes.push({ path: '/grid', name: 'grid', component: {
         this.$refs.alarmsManager.showAddAlarm();
       }
     },
+    showRecommendedAlarmsButton() {
+      const recommended = this.$root?.parameters?.grid?.recommendedAlarms;
+      return !!(this.isUserAdmin && this.alarmsEnabled && Array.isArray(recommended) && recommended.some(alarm => typeof alarm?.name === 'string' && alarm.name.trim()));
+    },
+    addRecommendedAlarms() {
+      this.showOptionsDialog = false;
+      this.activeTab = 'alarms';
+      const open = (retry) => {
+        if (this.$refs?.alarmsManager && typeof this.$refs.alarmsManager.showAddRecommended === 'function') {
+          this.$refs.alarmsManager.showAddRecommended(document.getElementById('gridOptionsHeader'));
+        } else if (retry) {
+          this.$nextTick(() => open(false));
+        } else {
+          this.$root.log('Unable to open recommended alarms; the alarms manager is not available');
+        }
+      };
+      this.$nextTick(() => open(true));
+    },
     onAlarmDeleted(alarm) {
       if (alarm?.id && this.$root?.onAlarmDelete) {
         this.$root.onAlarmDelete({ alarmId: alarm.id, gridId: this.$root.selectedGridId });
+      }
+    },
+    onAlarmSaved(alarm) {
+      if (alarm?.id && this.$root.selectedGridId && this.$root?.onAlarmStatesReset) {
+        this.$root.onAlarmStatesReset({ alarmId: alarm.id, gridId: this.$root.selectedGridId });
       }
     },
     refresh() {

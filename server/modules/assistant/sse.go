@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/openai/openai-go/v3"
 	"github.com/openai/openai-go/v3/responses"
+	"github.com/security-onion-solutions/securityonion-soc/web"
 	"google.golang.org/genai"
 )
 
@@ -75,11 +75,12 @@ func (w *sseEventWriter) writeDone() error {
 	return err
 }
 
-func (w *sseEventWriter) writeError(message string) error {
+func (w *sseEventWriter) writeError(cause error) error {
 	// Nest the message under "error" so both server.UnstreamResponse (sm.Error.Message)
-	// and the UI's SSE handler (c.error.message) can read it.
+	// and the UI's SSE handler (c.error.message) can read it; the browser gets only the code.
+	message := web.ConvertErrorToSafeString(cause)
 	_, err := fmt.Fprintf(w.writer, `data: {"type":"error","error":{"type":"error","message":%s}}`+"\n\n", strconv.Quote(message))
-	w.logger.WithError(errors.New(message)).Error("writing error event to SSE stream")
+	w.logger.WithError(cause).Error("writing error event to SSE stream")
 
 	return err
 }
@@ -286,7 +287,7 @@ func (p *streamProcessor) writeError(err error) {
 	// the caller must be released before the first write on every path.
 	p.releaseCaller()
 
-	p.writer.writeError(err.Error())
+	p.writer.writeError(err)
 	p.writer.writeDone()
 }
 
@@ -568,7 +569,7 @@ func handleStreamError(err error, firstSend bool, writer *sseEventWriter, logger
 
 		// Write to pipe in goroutine to avoid blocking
 		go func() {
-			errWriter.writeError(err.Error())
+			errWriter.writeError(err)
 			errWriter.writeDone()
 			body.Close()
 		}()
@@ -581,7 +582,7 @@ func handleStreamError(err error, firstSend bool, writer *sseEventWriter, logger
 		"model": model,
 	}).WithError(err).Error("subsequent response error from the LLM")
 
-	writer.writeError(err.Error())
+	writer.writeError(err)
 	writer.writeDone()
 
 	return nil, true

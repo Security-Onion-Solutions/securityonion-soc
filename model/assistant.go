@@ -690,6 +690,7 @@ type StoredAgent struct {
 	// A model selector ("id@adapter" or bare id), not a display name.
 	Model         string   `json:"model" example:"claude-sonnet-4.5@SOAI"`
 	AllowedSkills []string `json:"allowedSkills" example:"Hunt,Respond"`
+	// Missing or empty means no delegation; a missing value on a system agent keeps its default.
 	CanDelegateTo []string `json:"canDelegateTo" example:"Log Analyst"`
 	Description   string   `json:"description" example:"Analyzes suspicious binaries and scripts"`
 	// Addendum to the built-in prompt for a system agent; the whole prompt otherwise.
@@ -697,6 +698,13 @@ type StoredAgent struct {
 	// 0 is unlimited. Caps how many sessions may run this agent at once.
 	MaxConcurrentInstances int `json:"maxConcurrentInstances" example:"2"`
 }
+
+// Assistant status values, matching the node status values the UI already shows.
+const (
+	AssistantStatusOk      = NodeStatusOk
+	AssistantStatusFault   = NodeStatusFault
+	AssistantStatusUnknown = NodeStatusUnknown
+)
 
 // StoredSkill is one skill in the "assistant.skills" setting, following the same
 // conventions as StoredAgent.
@@ -708,6 +716,8 @@ type StoredSkill struct {
 	Tools []string `json:"tools" example:"query_events,query_cases"`
 	// Addendum to the built-in guidance for a system skill; all of it otherwise.
 	Persona string `json:"persona" example:"Always cite the source of an indicator."`
+	// Set by the server when it saves a built-in skill, so a stored custom skill can't pass as one.
+	IsSystem bool `json:"isSystem,omitempty" swaggerignore:"true"`
 }
 
 // Agent is a persona plus the skills and delegation scope it runs with, and is

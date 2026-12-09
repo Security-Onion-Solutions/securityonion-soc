@@ -11,13 +11,16 @@ import (
 	"testing"
 	"time"
 
+	mockdb "github.com/security-onion-solutions/securityonion-soc/db/mock"
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/rbac"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/postgresmetrics"
+	"github.com/security-onion-solutions/securityonion-soc/server/modules/postgresmetrics/database"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/mock"
 )
 
 func TestAlarmstore_GetAlarms(t *testing.T) {
@@ -189,6 +192,33 @@ func TestAlarmstore_CreateAlarm(t *testing.T) {
 	}
 	_, err = alarmStore.CreateAlarm(ctx, duplicate)
 	assert.ErrorIs(t, err, postgresmetrics.ErrDuplicateAlarmID)
+
+	restart := &model.Alarm{
+		Name:      "Restart Needed",
+		Metric:    "os_needs_restart",
+		Operator:  "eq",
+		Threshold: "1",
+		Severity:  "low",
+	}
+	created, err = alarmStore.CreateAlarm(ctx, restart)
+	assert.NoError(t, err)
+	assert.Equal(t, "true", created.Threshold)
+	stored, err := alarmStore.GetAlarm(ctx, created.ID)
+	assert.NoError(t, err)
+	assert.Equal(t, "true", stored.Threshold)
+
+	badOperator := &model.Alarm{
+		Name:      "Restart Greater",
+		Metric:    "os_needs_restart",
+		Operator:  "gt",
+		Threshold: "true",
+		Severity:  "low",
+	}
+	_, err = alarmStore.CreateAlarm(ctx, badOperator)
+	assert.Error(t, err)
+	alarms, err := alarmStore.GetAlarms(ctx)
+	assert.NoError(t, err)
+	assert.Len(t, alarms, 2)
 }
 
 func TestAlarmstore_UpdateAlarm(t *testing.T) {
@@ -202,6 +232,15 @@ func TestAlarmstore_UpdateAlarm(t *testing.T) {
 			Threshold:       "80",
 			Severity:        "high",
 			DurationSeconds: 120,
+		},
+		{
+			ID:        "alarm-2",
+			Name:      "Restart Needed",
+			Enabled:   true,
+			Metric:    "os_needs_restart",
+			Operator:  "eq",
+			Threshold: "true",
+			Severity:  "low",
 		},
 	}
 	alarmsJSON, _ := json.Marshal(initialAlarms)
@@ -239,18 +278,57 @@ func TestAlarmstore_UpdateAlarm(t *testing.T) {
 	// Update non-existent
 	_, err = alarmStore.UpdateAlarm(ctx, "alarm-nonexistent", updated)
 	assert.ErrorIs(t, err, postgresmetrics.ErrAlarmNotFound)
+
+	_, err = alarmStore.UpdateAlarm(ctx, "alarm-2", &model.Alarm{
+		Name:      "Restart Needed",
+		Metric:    "os_needs_restart",
+		Operator:  "gt",
+		Threshold: "true",
+		Severity:  "low",
+	})
+	assert.Error(t, err)
+	stored, err := alarmStore.GetAlarm(ctx, "alarm-2")
+	assert.NoError(t, err)
+	assert.Equal(t, "eq", stored.Operator)
+	assert.Equal(t, "true", stored.Threshold)
+
+	res, err = alarmStore.UpdateAlarm(ctx, "alarm-2", &model.Alarm{
+		Name:      "Restart Needed",
+		Metric:    "os_needs_restart",
+		Operator:  "==",
+		Threshold: "0",
+		Severity:  "low",
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, "eq", res.Operator)
+	assert.Equal(t, "false", res.Threshold)
+	stored, err = alarmStore.GetAlarm(ctx, "alarm-2")
+	assert.NoError(t, err)
+	assert.Equal(t, "eq", stored.Operator)
+	assert.Equal(t, "false", stored.Threshold)
+
+	res, err = alarmStore.UpdateAlarm(ctx, "alarm-1", &model.Alarm{
+		Name:      "High CPU",
+		Metric:    "cpu",
+		Operator:  "gt",
+		Threshold: "1",
+		Severity:  "high",
+	})
+	assert.NoError(t, err)
+	assert.Equal(t, "gt", res.Operator)
+	assert.Equal(t, "1", res.Threshold)
 }
 
 func TestAlarmstore_DeleteAlarm(t *testing.T) {
 	initialAlarms := []model.Alarm{
 		{
-			ID:              "alarm-1",
-			Name:            "High CPU",
-			Enabled:         true,
-			Metric:          "cpu",
-			Operator:        "gt",
-			Threshold:       "80",
-			Severity:        "high",
+			ID:        "alarm-1",
+			Name:      "High CPU",
+			Enabled:   true,
+			Metric:    "cpu",
+			Operator:  "gt",
+			Threshold: "80",
+			Severity:  "high",
 		},
 	}
 	alarmsJSON, _ := json.Marshal(initialAlarms)
@@ -393,6 +471,28 @@ func TestAlarmstore_EvaluateAlarms_Breach(t *testing.T) {
 			Severity:        "high",
 			ClearedSeverity: "info",
 		},
+		{
+			ID:              "alarm-2",
+			Name:            "Restart Needed",
+			Enabled:         true,
+			Metric:          "os_needs_restart",
+			Operator:        "eq",
+			Threshold:       "1",
+			DurationSeconds: 0,
+			Severity:        "low",
+			ClearedSeverity: "info",
+		},
+		{
+			ID:              "alarm-3",
+			Name:            "GMD Enabled",
+			Enabled:         true,
+			Metric:          "gmd_enabled",
+			Operator:        "ne",
+			Threshold:       "0",
+			DurationSeconds: 0,
+			Severity:        "medium",
+			ClearedSeverity: "info",
+		},
 	}
 	alarmsJSON, _ := json.Marshal(initialAlarms)
 	cfgStore := server.NewMemConfigStore([]*model.Setting{
@@ -407,7 +507,7 @@ func TestAlarmstore_EvaluateAlarms_Breach(t *testing.T) {
 		Configstore: cfgStore,
 		Authorizer:  &rbac.FakeAuthorizer{Authorized: true},
 		Notifier:    fakeNotifier,
-		Datastore:   &fakeDatastore{nodes: []*model.Node{{Id: "node-1", CpuUsedPct: 85.0}}},
+		Datastore:   &fakeDatastore{nodes: []*model.Node{{Id: "node-1", CpuUsedPct: 85.4351, OsNeedsRestart: 1, GmdEnabled: 1}}},
 	}
 	alarmStore := postgresmetrics.NewAlarmstore(srv, nil)
 
@@ -416,11 +516,17 @@ func TestAlarmstore_EvaluateAlarms_Breach(t *testing.T) {
 	err := alarmStore.EvaluateAlarms(ctx)
 	assert.NoError(t, err)
 
-	assert.Len(t, fakeNotifier.InputPayloads, 1)
+	assert.Len(t, fakeNotifier.InputPayloads, 3)
+	assert.Contains(t, fakeNotifier.InputPayloads[1].Title, "Restart Needed")
+	assert.Equal(t, "low", fakeNotifier.InputPayloads[1].Severity)
 	assert.Contains(t, fakeNotifier.InputPayloads[0].Title, "High CPU")
 	assert.Equal(t, "high", fakeNotifier.InputPayloads[0].Severity)
+	assert.Equal(t, "85.44", fakeNotifier.InputPayloads[0].Fields["Value"])
 	assert.Equal(t, "true", fakeNotifier.InputPayloads[0].Fields["Triggered"])
 	assert.NotContains(t, fakeNotifier.InputPayloads[0].Fields, "Status")
+	assert.Contains(t, fakeNotifier.InputPayloads[2].Title, "GMD Enabled")
+	assert.Equal(t, "medium", fakeNotifier.InputPayloads[2].Severity)
+	assert.Equal(t, "true", fakeNotifier.InputPayloads[2].Fields["Value"])
 }
 
 func TestAlarmstore_EvaluateAlarms_Breach_Unlicensed(t *testing.T) {
@@ -497,7 +603,7 @@ func TestAlarmstore_EvaluateAlarms_ContainerBreach(t *testing.T) {
 				{Timestamp: now, Value: 45.0},
 			},
 			"so-suricata": {
-				{Timestamp: now, Value: 92.5},
+				{Timestamp: now, Value: 92.5049},
 			},
 		},
 	}
@@ -518,6 +624,73 @@ func TestAlarmstore_EvaluateAlarms_ContainerBreach(t *testing.T) {
 	assert.Len(t, fakeNotifier.InputPayloads, 1)
 	assert.Contains(t, fakeNotifier.InputPayloads[0].Title, "High Container CPU")
 	assert.Equal(t, "high", fakeNotifier.InputPayloads[0].Severity)
+	assert.Equal(t, "so-suricata: 92.5", fakeNotifier.InputPayloads[0].Fields["Value"])
+}
+
+func TestAlarmstore_EvaluateAlarms_ContainerCleared(t *testing.T) {
+	defer licensing.Shutdown()
+	licensing.Test(licensing.FEAT_NTF, 0, 0, "", "")
+
+	alarmsJSON, _ := json.Marshal([]model.Alarm{
+		{
+			ID:              "alarm-container-1",
+			Name:            "High Container CPU",
+			Enabled:         true,
+			Metric:          "container_cpu",
+			Operator:        "gt",
+			Threshold:       "80",
+			Severity:        "high",
+			ClearedSeverity: "info",
+		},
+	})
+	cfgStore := server.NewMemConfigStore([]*model.Setting{
+		{
+			Id:    postgresmetrics.ConfigSettingPostgresMetricsAlarms,
+			Value: string(alarmsJSON),
+		},
+	})
+
+	// Previously active state, so the non-breach evaluation clears the alarm
+	mDB := new(mockdb.MockDB)
+	mockRow := new(mockdb.MockRow)
+	mDB.On("QueryRow", mock.Anything, mock.Anything, "alarm-container-1", "node-1").Return(mockRow).Once()
+	mockRow.On("Scan",
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+	).Run(func(args mock.Arguments) {
+		*args.Get(0).(*string) = "alarm-container-1"
+		*args.Get(1).(*string) = "node-1"
+		*args.Get(2).(*string) = model.AlarmStatusActive
+	}).Return(nil).Once()
+	mDB.On("Exec", mock.Anything, mock.Anything,
+		"alarm-container-1", "node-1", model.AlarmStatusOk, "45",
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+		mock.Anything, mock.Anything, mock.Anything, mock.Anything, mock.Anything,
+	).Return(nil).Once()
+
+	now := time.Now()
+	fakeNotifier := &server.FakeNotifier{}
+	srv := &server.Server{
+		Configstore: cfgStore,
+		Authorizer:  &rbac.FakeAuthorizer{Authorized: true},
+		Notifier:    fakeNotifier,
+		Metrics: &fakeMetrics{
+			samples: map[string][]model.MetricSample{
+				"so-elasticsearch": {{Timestamp: now, Value: 45.0049}},
+				"so-suricata":      {{Timestamp: now, Value: 30.5}},
+			},
+		},
+		Datastore: &fakeDatastore{nodes: []*model.Node{{Id: "node-1"}}},
+	}
+	alarmStore := postgresmetrics.NewAlarmstore(srv, database.New(mDB))
+
+	err := alarmStore.EvaluateAlarms(context.Background())
+	assert.NoError(t, err)
+
+	assert.Len(t, fakeNotifier.InputPayloads, 1)
+	assert.Contains(t, fakeNotifier.InputPayloads[0].Summary, "current value: 45)")
+	mDB.AssertExpectations(t)
 }
 
 func TestAlarmstore_GetContainerLookbackDuration(t *testing.T) {
@@ -560,4 +733,3 @@ type fakeDatastore struct {
 func (f *fakeDatastore) GetNodes(ctx context.Context) []*model.Node {
 	return f.nodes
 }
-

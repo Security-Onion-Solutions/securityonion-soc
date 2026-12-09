@@ -332,6 +332,8 @@ type GridParameters struct {
 	MaxUploadSize    uint64            `json:"maxUploadSize,omitempty"`
 	StaleMetricsMs   uint64            `json:"staleMetricsMs,omitempty"`
 	MetricsDashboard *MetricsDashboard `json:"metricsDashboard,omitempty"`
+	// Recommended alarms admins can add from the Grid page; added as ordinary alarms
+	RecommendedAlarms []map[string]interface{} `json:"recommendedAlarms,omitempty"`
 }
 
 type DetectionsParameters struct {

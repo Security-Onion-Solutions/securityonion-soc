@@ -891,6 +891,15 @@ test('the automated agents pill is shown to automations/read holders on an agent
   expect(comp.showAutomatedAgentsPill()).toBe(false);
 });
 
+test('the automated agents pill announces an Onion AI fault', () => {
+  comp.automatedAgents = { running: 1, queued: 0 };
+  comp.$root.isAssistantUnhealthy = () => false;
+  expect(comp.automatedAgentsAriaLabel()).toBe(comp.i18n.agentMonitorAutomatedAgents + ' - 1 running · 0 queued');
+
+  comp.$root.isAssistantUnhealthy = () => true;
+  expect(comp.automatedAgentsAriaLabel()).toBe(comp.i18n.agentMonitorAutomatedAgents + ' - 1 running · 0 queued. ' + comp.i18n.assistantStatusFault);
+});
+
 test('the automated agents pill summarizes running and queued work', () => {
   comp.automatedAgents = { running: 4, queued: 1 };
   expect(comp.automatedAgentsSummary()).toBe('4 running · 1 queued');
@@ -5699,6 +5708,30 @@ test('shouldAutoApproveTool returns true for query_reports when setting enabled'
   expect(result).toBe(true);
 });
 
+test('shouldAutoApproveTool auto-approves the notification reads only when setting enabled', () => {
+  comp.alwaysApproveReadRequests = true;
+  expect(comp.shouldAutoApproveTool('query_notifications')).toBe(true);
+  expect(comp.shouldAutoApproveTool('list_destinations')).toBe(true);
+  expect(comp.shouldAutoApproveTool('send_notification')).toBe(false);
+
+  comp.alwaysApproveReadRequests = false;
+  expect(comp.shouldAutoApproveTool('query_notifications')).toBe(false);
+  expect(comp.shouldAutoApproveTool('list_destinations')).toBe(false);
+});
+
+test('shouldAutoApproveTool auto-approves list_schedules only when setting enabled', () => {
+  comp.alwaysApproveReadRequests = true;
+  expect(comp.shouldAutoApproveTool('list_schedules')).toBe(true);
+
+  comp.alwaysApproveReadRequests = false;
+  expect(comp.shouldAutoApproveTool('list_schedules')).toBe(false);
+});
+
+test('shouldAutoApproveTool always asks for create_schedule', () => {
+  comp.alwaysApproveReadRequests = true;
+  expect(comp.shouldAutoApproveTool('create_schedule')).toBe(false);
+});
+
 test('shouldAutoApproveTool returns false for other tools when setting enabled', () => {
   comp.alwaysApproveReadRequests = true;
   
@@ -7490,7 +7523,17 @@ test('updateSessionTag handles API error', async () => {
   
   await comp.updateSessionTag(sessionId, 'add', 'shared');
   
-  expect(showErrorMock).toHaveBeenCalledWith({ message: "Update failed" });
+  expect(showErrorMock).toHaveBeenCalledWith("Update failed");
+});
+
+test('updateSessionTag passes error codes through for localization', async () => {
+  const showErrorMock = mockShowError();
+  mockPapi('put', null, { response: { data: 'ERROR_SESSION_TAG_MISSING' } });
+
+  await comp.updateSessionTag('test-session', 'remove', 'shared');
+
+  expect(showErrorMock).toHaveBeenCalledWith('ERROR_SESSION_TAG_MISSING');
+  expect(comp.$root.localizeMessage('ERROR_SESSION_TAG_MISSING')).toBe(comp.i18n.ERROR_SESSION_TAG_MISSING);
 });
 
 test('updateSessionTag', async () => {
@@ -7506,12 +7549,12 @@ test('updateSessionTag', async () => {
   expect(put).toHaveBeenCalledWith(`/assistant/sessions/${sessionId}`, { action: action, tag: tag });
   expect(showError).not.toHaveBeenCalled();
 
-  put = mockPapi('put', {}, { response: { data: 'ERROR_SESSION_ATTACHED_TO_CASES 2' } });
+  put = mockPapi('put', {}, { response: { data: 'ERROR_SESSION_ATTACHED_TO_CASES' } });
 
   await comp.updateSessionTag(sessionId, action, tag);
 
   expect(put).toHaveBeenCalledWith(`/assistant/sessions/${sessionId}`, { action: action, tag: tag });
-  expect(showError).toHaveBeenCalledWith({ message: 'Unable to unshare session. The session is attached to 2 case(s).' });
+  expect(showError).toHaveBeenCalledWith('ERROR_SESSION_ATTACHED_TO_CASES');
 });
 
 test('attachToCase', async () => {
@@ -8074,6 +8117,24 @@ test('executeTool nests delegation output and completes the delegate on resoluti
   // The resumed parent turn rendered top-level, not nested.
   const parentMsg = comp.messages[comp.messages.length - 1];
   expect(parentMsg.content).toBe('parentwrap');
+});
+
+test('executeTool shows a stream error code as its localized text', async () => {
+  const showErrorMock = mockShowError();
+  comp.currentChatId = fakeSessionId;
+  comp.currentModel = 'test-model';
+  comp.messages = [];
+
+  mockPapi('post', mockToolStream([
+    sseChunk({ type: 'error', error: { message: 'ERROR_ASSISTANT_TOOL_NO_RESULT' } }),
+    sseChunk({ type: 'error', error: { message: 'The request could not be processed.' } }),
+    'data: [DONE]\n\n',
+  ]));
+
+  await comp.executeTool({ ...fakeToolUse });
+
+  expect(showErrorMock).toHaveBeenCalledWith(comp.i18n.assistantToolUseFail + ': ' + comp.i18n.ERROR_ASSISTANT_TOOL_NO_RESULT);
+  expect(showErrorMock).toHaveBeenCalledWith(comp.i18n.assistantToolUseFail + ': The request could not be processed.');
 });
 
 test('executeTool errors the active delegate card when the stream dies mid-delegation', async () => {

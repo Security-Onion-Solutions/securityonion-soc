@@ -1,5 +1,5 @@
 <v-container v-if="!paramsLoaded" fluid data-aid="agentstudio_loading_parameters"></v-container>
-<v-container v-else-if="assistantEnabled && (agentic || memoryEnabled) && $root.canReadOnionAi()" fluid data-aid="agentstudio_screen">
+<v-container v-else-if="assistantEnabled && (agentic || (memoryEnabled && canReadMemories())) && $root.userHasPerm('assistant/read')" fluid data-aid="agentstudio_screen">
   <!-- Options dialog -->
   <v-dialog v-model="showOptionsDialog" max-width="720" scrollable data-aid="agentstudio_options_dialog">
     <v-card class="pa-2">
@@ -315,6 +315,10 @@
   </v-dialog>
 
 
+  <automation-stop-dialog v-model="showStopDialog" :automation-name="stopAutomationTarget ? stopAutomationTarget.name : ''"
+    :automation-enabled="stopAutomationTarget ? stopAutomationTarget.enabled : null" @stop="stopAutomation($event.disable)"></automation-stop-dialog>
+  <div class="d-sr-only" role="status" aria-live="polite" aria-atomic="true" data-aid="agentstudio_automation_announcement">{{ automationAnnouncement }}</div>
+
   <v-dialog v-model="scanHistoricalDialog" persistent width="500px" scrollable data-aid="agentstudio_memoryscan_history_dialog">
     <v-card>
       <v-card-title class="py-4" role="heading" aria-level="2">
@@ -346,10 +350,10 @@
           <v-tab v-if="agentic" value="skills" data-aid="agentstudio_skills_tab">
             <v-icon class="mr-2">fa-puzzle-piece</v-icon>{{ i18n.agentStudioSkills }}
           </v-tab>
-          <v-tab v-if="memoryEnabled" value="memories" data-aid="agentstudio_memories_tab">
+          <v-tab v-if="memoryEnabled && canReadMemories()" value="memories" data-aid="agentstudio_memories_tab">
             <v-icon class="mr-2">fa-brain</v-icon>{{ i18n.agentStudioMemories }}
           </v-tab>
-          <v-tab v-if="agentic" value="automations" data-aid="agentstudio_automations_tab">
+          <v-tab v-if="agentic && $root.userHasPerm('automations/read')" value="automations" data-aid="agentstudio_automations_tab">
             <v-icon class="mr-2">fa-robot</v-icon>{{ i18n.agentStudioAutomations }}
           </v-tab>
         </v-tabs>
@@ -376,7 +380,7 @@
           <v-btn v-else-if="tab === 'automations' && !automationsReadOnly && canEditConfig()" icon variant="flat" class="circle-button mx-2" @click.stop="showAddAutomation()" data-aid="agentstudio_create_new_automation" :aria-label="i18n.agentStudioNewAutomation" :title="i18n.agentStudioNewAutomation">
             <v-icon>fa-plus</v-icon>
           </v-btn>
-          <v-btn v-else-if="tab === 'memories' && $root.canWriteOwnMemories()" icon variant="flat" class="circle-button mx-2" @click.stop="showAddMemory()" data-aid="agentstudio_create_new_memory" :aria-label="i18n.agentStudioNewMemory" :title="i18n.agentStudioNewMemory">
+          <v-btn v-else-if="tab === 'memories' && ($root.userHasPerm('memory/write_self') || $root.userHasPerm('memory/write_global'))" icon variant="flat" class="circle-button mx-2" @click.stop="showAddMemory()" data-aid="agentstudio_create_new_memory" :aria-label="i18n.agentStudioNewMemory" :title="i18n.agentStudioNewMemory">
             <v-icon>fa-plus</v-icon>
           </v-btn>
           <v-btn v-if="canEditConfig()" icon variant="flat" class="circle-button mx-2" @click.stop="showOptions()" data-aid="agentstudio_options_button" :aria-label="i18n.configSettings" :title="i18n.configSettings">
@@ -526,7 +530,7 @@
                           </v-card-text>
                           <v-divider></v-divider>
                           <v-card-actions class="px-4">
-                            <v-btn v-if="item.enabled && $root.canStartInvestigations()" variant="text" color="primary" :to="chatWithAgentLink(item)" :data-aid="'agentstudio_agent_chat_' + item.id">
+                            <v-btn v-if="item.enabled && $root.userHasPerm('assistant/write_authored')" variant="text" color="primary" :to="chatWithAgentLink(item)" :data-aid="'agentstudio_agent_chat_' + item.id">
                               <v-icon class="mr-2" size="small">fa-microchip</v-icon>{{ i18n.openInOnionAi }}
                             </v-btn>
                             <v-btn v-if="!item.isSystem && canEditConfig()" variant="text" color="primary" @click.stop="duplicateAgent(item)" :data-aid="'agentstudio_agent_duplicate_' + item.id">{{ i18n.duplicate }}</v-btn>
@@ -659,7 +663,7 @@
         </v-tabs-window-item>
 
         <!-- Memory tab -->
-        <v-tabs-window-item v-if="memoryEnabled" value="memories">
+        <v-tabs-window-item v-if="memoryEnabled && canReadMemories()" value="memories">
           <v-alert v-if="staleMemoryCount" type="warning" variant="tonal" density="compact" class="mb-2" data-aid="agentstudio_memories_stale">
             {{ staleMemoryCount }} {{ i18n.agentStudioMemoryStale }}
           </v-alert>
@@ -732,7 +736,7 @@
         </v-tabs-window-item>
 
         <!-- Automations tab -->
-        <v-tabs-window-item v-if="agentic" value="automations">
+        <v-tabs-window-item v-if="agentic && $root.userHasPerm('automations/read')" value="automations">
           <v-row>
             <v-col id="agentstudio-automations" class="section-panel" data-aid="agentstudio_automations_section">
               <v-data-table :sort-by="sortByAutomations" @update:sort-by="val => sortByAutomations = val"
@@ -778,8 +782,12 @@
                     <td>
                       <div class="d-flex align-center">
                         <v-switch :model-value="item.enabled" @update:model-value="toggleAutomationEnabled(item)" :disabled="!canEditConfig() || !automationKind(item.automationKind)" color="primary" density="compact" hide-details inset
-                          :aria-label="i18n.agentStudioEnabled" :title="i18n.agentStudioEnabled" :data-aid="'agentstudio_automation_enabled_' + item.id"></v-switch>
+                          :aria-label="i18n.agentStudioAutomationAutoStart" :title="i18n.agentStudioAutomationAutoStart" :data-aid="'agentstudio_automation_enabled_' + item.id"></v-switch>
                       </div>
+                    </td>
+                    <td v-if="canEditConfig()">
+                      <v-btn variant="text" size="small" v-bind="automationActionProps(item)" @click.stop="onAutomationAction(item, $event)"
+                        :aria-disabled="actionPending[item.id] ? 'true' : 'false'" :aria-label="automationActionLabel(item)"></v-btn>
                     </td>
                   </tr>
                 </template>
@@ -814,7 +822,7 @@
                                   </v-col>
                                   <!-- A built-in's userId is its first saver, not a creator. -->
                                   <v-col v-if="!item.isSystem && item.userId" cols="12" md="6">
-                                    <v-text-field :model-value="automationCreatorLabel(item)" :label="i18n.agentStudioAutomationCreatedBy" variant="outlined" density="comfortable" prepend-inner-icon="fa-user" readonly persistent-hint
+                                    <v-text-field :model-value="userLabel(item.userId)" :label="i18n.agentStudioAutomationCreatedBy" variant="outlined" density="comfortable" prepend-inner-icon="fa-user" readonly persistent-hint
                                       :hint="i18n.agentStudioAutomationCreatedByHelp" :data-aid="'agentstudio_automation_creator_' + item.id"></v-text-field>
                                   </v-col>
                                 </v-row>
@@ -844,10 +852,11 @@
                                 <!-- Slots, not raw <tr>/<td>, which would close the enclosing expanded-row cell. -->
                                 <v-data-table v-if="automationHistory(item).runs.length" :headers="runHeaders" :items="automationHistory(item).runs" item-value="id" density="compact" :items-per-page-options="itemsPerPageOptions" v-model:items-per-page="runItemsPerPage" class="agentstudio-runs" :data-aid="'agentstudio_automation_runs_' + item.id">
                                   <template #item.starttime="{ value }">{{ value ? $root.formatDateTime(value) : '' }}</template>
+                                  <template #item.startedby="{ item: run }">{{ runStartedByLabel(run) }}</template>
                                   <template #item.done="{ item: run }">{{ runItemCount(run, 'done') }}</template>
                                   <template #item.failed="{ item: run }">{{ runItemCount(run, 'failed') }}</template>
                                   <template #item.state="{ item: run }">
-                                    <v-chip size="x-small" :color="automationStatusColor(run.state)" :variant="automationStatusColor(run.state) ? 'flat' : 'tonal'" :title="run.error || ''">{{ automationStatusLabel(run.state) }}</v-chip>
+                                    <v-chip size="x-small" :color="automationStatusColor(run.state)" :variant="automationStatusColor(run.state) ? 'flat' : 'tonal'" :title="run.error || ''">{{ runOutcomeLabel(run) }}</v-chip>
                                   </template>
                                   <template #item.actions="{ item: run }">
                                     <v-btn icon variant="text" size="small" class="no-print" :to="runMonitorLink(run)" :title="i18n.agentStudioViewInAgentMonitor" :aria-label="i18n.agentStudioViewInAgentMonitor" :data-aid="'agentstudio_automation_run_monitor_' + run.id">
@@ -891,7 +900,7 @@
   <div class="d-flex flex-column align-center justify-center ga-2 agentstudio-notice">
     <div class="my-8 d-flex align-center ga-2">
       <div>{{ i18n.assistantDisabled }}</div>
-      <router-link v-if="$root.isUserAdmin()" :to="{name: 'config', query: {s: 'soc.config.server.client.assistant.enabled'}}" class="no-print text-decoration-none" data-aid="agentstudio_config_entry_enabled" :aria-label="i18n.ariaVisitConfigEntry">
+      <router-link v-if="canEditConfig()" :to="{name: 'config', query: {s: 'soc.config.server.client.assistant.enabled'}}" class="no-print text-decoration-none" data-aid="agentstudio_config_entry_enabled" :aria-label="i18n.ariaVisitConfigEntry">
         <v-icon class="mr-2 theme-icon" :title="i18n.visitConfigEntry">fa-gear</v-icon>
       </router-link>
     </div>
@@ -901,7 +910,7 @@
   <div class="d-flex flex-column align-center justify-center ga-2 agentstudio-notice">
     <div class="my-8 d-flex align-center ga-2">
       <div>{{ i18n.agenticDisabled }}</div>
-      <router-link v-if="$root.isUserAdmin()" :to="{name: 'config', query: {s: 'soc.config.server.modules.assistant.agentic'}}" class="no-print text-decoration-none" data-aid="agentstudio_config_entry_agentic" :aria-label="i18n.ariaVisitConfigEntry">
+      <router-link v-if="canEditConfig()" :to="{name: 'config', query: {s: 'soc.config.server.modules.assistant.agentic'}}" class="no-print text-decoration-none" data-aid="agentstudio_config_entry_agentic" :aria-label="i18n.ariaVisitConfigEntry">
         <v-icon class="mr-2 theme-icon" :title="i18n.visitConfigEntry">fa-gear</v-icon>
       </router-link>
     </div>

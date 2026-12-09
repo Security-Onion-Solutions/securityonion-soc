@@ -8,9 +8,14 @@ package influxdb
 
 import (
 	"context"
+	"errors"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
+	influxdb2 "github.com/influxdata/influxdb-client-go/v2"
+	"github.com/influxdata/influxdb-client-go/v2/api"
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
@@ -94,12 +99,109 @@ func TestGetConsumptionEps(tester *testing.T) {
 	metrics.consumptionEps["foo"] = 0
 	metrics.consumptionEps["bar"] = 1
 	metrics.consumptionEps["zoo"] = 2
+	metrics.searchConsumptionEps["foo"] = 5
 
 	assert.Equal(tester, 0, metrics.getConsumptionEps("foo"))
 	assert.Equal(tester, 1, metrics.getConsumptionEps("bar"))
 	assert.Equal(tester, 2, metrics.getConsumptionEps("zoo"))
 	assert.Equal(tester, 0, metrics.getConsumptionEps("missing"))
-	assert.Equal(tester, 3, metrics.GetGridEps(newContext()))
+	assert.Equal(tester, 5, metrics.GetGridEps(newContext()))
+}
+
+func TestGetGridEps_Unauthorized(tester *testing.T) {
+	metrics := NewInfluxDBMetrics(server.NewFakeUnauthorizedServer())
+	metrics.lastEpsUpdateTime = time.Now()
+	metrics.searchConsumptionEps["foo"] = 5
+	metrics.searchConsumptionEps["bar"] = 7
+
+	assert.Equal(tester, 0, metrics.GetGridEps(newContext()))
+}
+
+func TestSearchStageFilter(tester *testing.T) {
+	assert.Equal(tester, `|> filter(fn: (r) => r["stage"] == "search")`, searchStageFilter)
+}
+
+type fakeInfluxClient struct {
+	influxdb2.Client
+}
+
+type recordingQueryApi struct {
+	api.QueryAPI
+	queries []string
+}
+
+func (q *recordingQueryApi) Query(ctx context.Context, query string) (*api.QueryTableResult, error) {
+	q.queries = append(q.queries, query)
+	return nil, errors.New("recorded query")
+}
+
+type valueQueryApi struct {
+	api.QueryAPI
+	values map[string]string
+}
+
+func (q *valueQueryApi) Query(ctx context.Context, query string) (*api.QueryTableResult, error) {
+	for marker, value := range q.values {
+		if strings.Contains(query, marker) {
+			csv := "#datatype,string,long,dateTime:RFC3339,double,string\n" +
+				"#group,false,false,false,false,true\n" +
+				"#default,_result,,,,\n" +
+				",result,table,_time,_value,host\n" +
+				",,0,2026-01-01T00:00:00Z," + value + ",sensor1\n\n"
+			return api.NewQueryTableResult(io.NopCloser(strings.NewReader(csv))), nil
+		}
+	}
+	return nil, errors.New("no value")
+}
+
+func TestUpdateOsStatusMonitorDropsInPacketsPerSecond(tester *testing.T) {
+	metrics := NewInfluxDBMetrics(server.NewFakeAuthorizedServer(nil))
+	metrics.client = &fakeInfluxClient{}
+	metrics.queryApi = &valueQueryApi{values: map[string]string{
+		`r["_field"] == "drop_in"`:    "10000",
+		`r["_field"] == "bytes_recv"`: "1000000",
+	}}
+
+	metrics.updateOsStatus()
+
+	assert.Equal(tester, 10000.0, metrics.trafficMonInDropsPps["sensor1"])
+	assert.Equal(tester, 8.0, metrics.trafficMonInMbs["sensor1"])
+}
+
+func TestUpdateNodeMetricsTrafficMonInDropsPps(tester *testing.T) {
+	metrics := NewInfluxDBMetrics(server.NewFakeAuthorizedServer(nil))
+	metrics.cacheExpirationMs = 99999
+	metrics.lastOsUpdateTime = time.Now()
+	metrics.lastProcessUpdateTime = time.Now()
+	metrics.lastEpsUpdateTime = time.Now()
+	metrics.lastEventstoreUpdateTime = time.Now()
+	metrics.trafficMonInDropsPps = map[string]float64{"id1": 5}
+
+	node := model.NewNode("id1")
+	metrics.UpdateNodeMetrics(context.Background(), node)
+	assert.Equal(tester, 5.0, node.TrafficMonInDropsPps)
+}
+
+func TestUpdateEpsQueriesSearchStage(tester *testing.T) {
+	metrics := NewInfluxDBMetrics(server.NewFakeAuthorizedServer(nil))
+	queryApi := &recordingQueryApi{}
+	metrics.client = &fakeInfluxClient{}
+	metrics.queryApi = queryApi
+
+	metrics.updateEps()
+
+	consumptionQueries := 0
+	searchQueries := 0
+	for _, query := range queryApi.queries {
+		if strings.Contains(query, `r._measurement == "consumptioneps"`) {
+			consumptionQueries++
+			if strings.Contains(query, `r["stage"] == "search"`) {
+				searchQueries++
+			}
+		}
+	}
+	assert.Equal(tester, 2, consumptionQueries)
+	assert.Equal(tester, 1, searchQueries)
 }
 
 func TestGetFailedEvents(tester *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/config"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/detections"
+	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
 	"github.com/stretchr/testify/assert"
@@ -1379,11 +1380,12 @@ func TestGeminiAdapterSendMessageStream_ReleasesCallerWithoutContent(t *testing.
 				yield(nil, errors.New("quota exceeded"))
 			},
 			validate: func(t *testing.T, response *http.Response, body string) {
-				// A first-chunk error is now delivered as a parseable SSE error event
-				// (200) carrying the real message, not an opaque sentinel body.
+				// A first-chunk error is delivered as a parseable SSE error event (200)
+				// carrying only the safe message; the provider's text is only logged.
 				assert.Equal(t, http.StatusOK, response.StatusCode)
 				assert.Contains(t, body, `"type":"error"`)
-				assert.Contains(t, body, "quota exceeded")
+				assert.Contains(t, body, web.GENERIC_ERROR_MESSAGE)
+				assert.NotContains(t, body, "quota exceeded")
 			},
 		},
 		{
@@ -1422,5 +1424,14 @@ func TestGeminiAdapterSendMessageStream_ReleasesCallerWithoutContent(t *testing.
 				t.Fatal("SendMessageStream deadlocked: caller was never released")
 			}
 		})
+	}
+}
+
+func TestConvertToolConfigToGemini_NoInputTool(t *testing.T) {
+	tools, _ := convertToolConfigToGemini(&model.ChatRequest{ToolConfig: toolConfigFor(&ListDestinationsTool{})})
+
+	if assert.Len(t, tools, 1) && assert.Len(t, tools[0].FunctionDeclarations, 1) {
+		assert.Equal(t, "list_destinations", tools[0].FunctionDeclarations[0].Name)
+		assert.Nil(t, tools[0].FunctionDeclarations[0].Parameters)
 	}
 }

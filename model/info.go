@@ -23,6 +23,8 @@ type Info struct {
 	ElasticVersion string `json:"elasticVersion" example:"8.14.3"`
 	// The authenticated API client ID
 	UserId string `json:"userId" example:"socl_my_so_api_client"`
+	// The effective RBAC permissions of the requesting user or API client
+	Permissions []string `json:"permissions" example:"cases/read,config/write"`
 	// The timezones that are configured for this server.
 	Timezones []string `json:"timezones" example:"Africa/Abidjan"`
 	// The server token; unavailable to API clients
@@ -43,4 +45,6 @@ type Info struct {
 	LastUnreadNotificationTime *time.Time `json:"lastUnreadNotificationTime,omitempty" example:"2026-08-20T17:00:00Z"`
 	// Indicates whether the notification subsystem module is started and available.
 	NotificationsStarted bool `json:"notificationsStarted"`
+	// The Onion AI status: ok, fault when it needs an administrator's attention, or unknown when it is not running.
+	AssistantStatus string `json:"assistantStatus" example:"ok"`
 }

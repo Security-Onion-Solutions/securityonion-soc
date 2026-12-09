@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/security-onion-solutions/securityonion-soc/config"
+	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/rbac"
 	"github.com/security-onion-solutions/securityonion-soc/server/mock"
@@ -1246,242 +1247,57 @@ func TestGetSessionDetailsUnauthorized(t *testing.T) {
 }
 
 func TestUpdateSession(t *testing.T) {
-	// Create mock server
-	srv := &Server{
-		Authorizer: &rbac.FakeAuthorizer{Authorized: true},
-	}
-	ctrl := gomock.NewController(t)
-	mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-	defer ctrl.Finish()
-
-	srv.Assistantstore = mockAssistantStore
-
-	handler := NewAssistantHandler(srv)
-
-	// Test data
-	sessionId := "test-session-123"
-	requestBody := model.UpdateSessionRequest{
-		Action: "add",
-		Tag:    "case-1234",
-	}
-
-	jsonBody, _ := json.Marshal(requestBody)
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Set URL params
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("sessionId", sessionId)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	// Add required context values
-	ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-	ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-	req = req.WithContext(ctx)
-
-	w := httptest.NewRecorder()
-
-	// Mock existing session data
-	mockSession := []*model.AssistantSession{
-		{
-			Auditable: model.Auditable{
-				UserId: "test-user-123",
-			},
-			SessionId: sessionId,
-			Title:     "Test Session",
-			Tags:      []string{"existing-tag"},
-		},
+	tests := []struct {
+		name    string
+		action  string
+		present bool
+		err     error
+		status  int
+		body    string
+	}{
+		{name: "add", action: "add", present: true, status: http.StatusNoContent},
+		{name: "remove", action: "remove", present: false, status: http.StatusNoContent},
+		{name: "action ignores case", action: "Remove", present: false, status: http.StatusNoContent},
+		{name: "blank", action: "add", present: true, err: ErrSessionTagInvalid, status: http.StatusBadRequest, body: "ERROR_SESSION_TAG_INVALID"},
+		{name: "reserved", action: "add", present: true, err: ErrSessionTagReserved, status: http.StatusBadRequest, body: "ERROR_SESSION_TAG_RESERVED"},
+		{name: "not found", action: "add", present: true, err: ErrSessionNotFound, status: http.StatusNotFound, body: "ERROR_SESSION_NOT_FOUND"},
+		{name: "not owner", action: "add", present: true, err: ErrSessionAccessDenied, status: http.StatusForbidden, body: "ERROR_SESSION_ACCESS_DENIED"},
+		{name: "automation", action: "add", present: true, err: ErrSessionAutomationTags, status: http.StatusConflict, body: "ERROR_SESSION_AUTOMATION_TAGS"},
+		{name: "exists", action: "add", present: true, err: ErrSessionTagExists, status: http.StatusConflict, body: "ERROR_SESSION_TAG_EXISTS"},
+		{name: "missing", action: "remove", present: false, err: ErrSessionTagMissing, status: http.StatusConflict, body: "ERROR_SESSION_TAG_MISSING"},
+		{name: "attached to cases", action: "remove", present: false, err: fmt.Errorf("%w %d", ErrSessionAttachedToCases, 2), status: http.StatusConflict, body: "ERROR_SESSION_ATTACHED_TO_CASES"},
+		{name: "unauthorized", action: "add", present: true, err: model.NewUnauthorized("test-user", "write_authored", "assistant"), status: http.StatusForbidden, body: "ERROR_PERMISSION_DENIED"},
+		{name: "write failure", action: "add", present: true, err: errors.New("es down"), status: http.StatusInternalServerError, body: web.GENERIC_ERROR_MESSAGE},
 	}
 
-	// Set up mock expectations
-	mockAssistantStore.EXPECT().GetSessions(
-		gomock.Any(),
-		gomock.Any(),
-	).Return(mockSession, nil)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			srv, mockManager, _ := newAssistantTestServer(t, true)
+			handler := NewAssistantHandler(srv)
 
-	mockAssistantStore.EXPECT().UpdateSessionTags(
-		gomock.Any(),
-		sessionId,
-		[]string{"existing-tag", "case-1234"},
-	).Return(nil)
+			mockManager.EXPECT().UpdateSessionTag(gomock.Any(), "root", "case-1", tc.present).Return(tc.err)
 
-	// Execute the handler
-	handler.UpdateSession(w, req)
+			w := httptest.NewRecorder()
+			handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: tc.action, Tag: "case-1"}))
 
-	// Verify response
-	assert.Equal(t, http.StatusNoContent, w.Code)
-}
-
-func TestUpdateSessionRemoveTag(t *testing.T) {
-	// Create mock server
-	srv := &Server{
-		Authorizer: &rbac.FakeAuthorizer{Authorized: true},
+			assert.Equal(t, tc.status, w.Code)
+			assert.Equal(t, tc.body, w.Body.String())
+		})
 	}
-	ctrl := gomock.NewController(t)
-	mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-	mockCaseStore := mock.NewMockCasestore(ctrl)
-	defer ctrl.Finish()
-
-	srv.Assistantstore = mockAssistantStore
-	srv.Casestore = mockCaseStore
-
-	handler := NewAssistantHandler(srv)
-
-	// Test data
-	sessionId := "test-session-123"
-	requestBody := model.UpdateSessionRequest{
-		Action: "remove",
-		Tag:    "case-1234",
-	}
-
-	jsonBody, _ := json.Marshal(requestBody)
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Set URL params
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("sessionId", sessionId)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	// Add required context values
-	ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-	ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-	req = req.WithContext(ctx)
-
-	w := httptest.NewRecorder()
-
-	// Mock existing session data with the tag to remove
-	mockSession := []*model.AssistantSession{
-		{
-			Auditable: model.Auditable{
-				UserId: "test-user-123",
-			},
-			SessionId: sessionId,
-			Title:     "Test Session",
-			Tags:      []string{"case-1234", "other-tag"},
-		},
-	}
-
-	// Set up mock expectations
-	mockAssistantStore.EXPECT().GetSessions(
-		gomock.Any(),
-		gomock.Any(),
-	).Return(mockSession, nil)
-
-	// Mock that the session is not attached to any cases
-	mockCaseStore.EXPECT().GetCaseIdsWithArtifact(
-		gomock.Any(),
-		"assistant_chat",
-		sessionId,
-	).Return([]string{}, nil)
-
-	mockAssistantStore.EXPECT().UpdateSessionTags(
-		gomock.Any(),
-		sessionId,
-		[]string{"other-tag"},
-	).Return(nil)
-
-	// Execute the handler
-	handler.UpdateSession(w, req)
-
-	// Verify response
-	assert.Equal(t, http.StatusNoContent, w.Code)
-}
-
-func TestUpdateSessionNotFound(t *testing.T) {
-	// Create mock server
-	srv := &Server{
-		Authorizer: &rbac.FakeAuthorizer{Authorized: true},
-	}
-	ctrl := gomock.NewController(t)
-	mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-	defer ctrl.Finish()
-
-	srv.Assistantstore = mockAssistantStore
-
-	handler := NewAssistantHandler(srv)
-
-	// Test data
-	sessionId := "nonexistent-session"
-	requestBody := model.UpdateSessionRequest{
-		Action: "add",
-		Tag:    "case-1234",
-	}
-
-	jsonBody, _ := json.Marshal(requestBody)
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Set URL params
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("sessionId", sessionId)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	// Add required context values
-	ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-	ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-	req = req.WithContext(ctx)
-
-	w := httptest.NewRecorder()
-
-	// Mock GetSessions to return empty result
-	mockAssistantStore.EXPECT().GetSessions(
-		gomock.Any(),
-		gomock.Any(),
-	).Return([]*model.AssistantSession{}, nil)
-
-	// Execute the handler
-	handler.UpdateSession(w, req)
-
-	// Verify response
-	assert.Equal(t, http.StatusNotFound, w.Code)
 }
 
 func TestUpdateSessionUnauthorized(t *testing.T) {
-	// Create mock server with unauthorized user
-	srv := &Server{
-		Authorizer: &rbac.FakeAuthorizer{Authorized: false},
-	}
-	ctrl := gomock.NewController(t)
-	mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-	defer ctrl.Finish()
-
-	srv.Assistantstore = mockAssistantStore
-
+	auth := &recordingAuthorizer{}
+	srv, _, _ := newAssistantTestServer(t, false)
+	srv.Authorizer = auth
 	handler := NewAssistantHandler(srv)
 
-	// Test data
-	sessionId := "test-session-123"
-	requestBody := model.UpdateSessionRequest{
-		Action: "add",
-		Tag:    "case-1234",
-	}
-
-	jsonBody, _ := json.Marshal(requestBody)
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Set URL params
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("sessionId", sessionId)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	// Add required context values
-	ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "unauthorized-user")
-	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-	ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-	req = req.WithContext(ctx)
-
+	// No manager expectations: a refused caller must not reach UpdateSessionTag.
 	w := httptest.NewRecorder()
+	handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: "add", Tag: "case-1"}))
 
-	// Execute the handler
-	handler.UpdateSession(w, req)
-
-	// Verify response
 	assert.Equal(t, http.StatusForbidden, w.Code)
+	assert.Equal(t, []string{"assistant/write_authored"}, auth.asked)
 }
 
 func TestUpdateSessionMissingSessionId(t *testing.T) {
@@ -1525,283 +1341,6 @@ func TestUpdateSessionMissingSessionId(t *testing.T) {
 
 	// Verify response
 	assert.Equal(t, http.StatusBadRequest, w.Code)
-}
-
-func TestUpdateSessionTagAlreadyExists(t *testing.T) {
-	// Create mock server
-	srv := &Server{
-		Authorizer: &rbac.FakeAuthorizer{Authorized: true},
-	}
-	ctrl := gomock.NewController(t)
-	mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-	defer ctrl.Finish()
-
-	srv.Assistantstore = mockAssistantStore
-
-	handler := NewAssistantHandler(srv)
-
-	// Test data
-	sessionId := "test-session-123"
-	requestBody := model.UpdateSessionRequest{
-		Action: "add",
-		Tag:    "existing-tag",
-	}
-
-	jsonBody, _ := json.Marshal(requestBody)
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Set URL params
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("sessionId", sessionId)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	// Add required context values
-	ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-	ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-	req = req.WithContext(ctx)
-
-	w := httptest.NewRecorder()
-
-	// Mock existing session data with the tag already present
-	mockSession := []*model.AssistantSession{
-		{
-			Auditable: model.Auditable{
-				UserId: "test-user-123",
-			},
-			SessionId: sessionId,
-			Title:     "Test Session",
-			Tags:      []string{"existing-tag"},
-		},
-	}
-
-	// Set up mock expectations
-	mockAssistantStore.EXPECT().GetSessions(
-		gomock.Any(),
-		gomock.Any(),
-	).Return(mockSession, nil)
-
-	// Execute the handler
-	handler.UpdateSession(w, req)
-
-	// Verify response
-	assert.Equal(t, http.StatusConflict, w.Code)
-}
-
-func TestUpdateSessionReservedTag(t *testing.T) {
-	type testCase struct {
-		Action string
-		Tag    string
-	}
-
-	cases := []testCase{}
-	for _, tag := range model.ReservedSessionTags {
-		cases = append(cases, testCase{Action: "add", Tag: tag}, testCase{Action: "remove", Tag: tag})
-	}
-
-	// guard is case-insensitive
-	cases = append(cases, testCase{Action: "add", Tag: "Memory"})
-
-	for _, tc := range cases {
-		t.Run(fmt.Sprintf("%s-%s", tc.Action, tc.Tag), func(t *testing.T) {
-			srv := &Server{
-				Authorizer: &rbac.FakeAuthorizer{Authorized: true},
-			}
-			ctrl := gomock.NewController(t)
-			mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-			defer ctrl.Finish()
-
-			srv.Assistantstore = mockAssistantStore
-
-			handler := NewAssistantHandler(srv)
-
-			sessionId := "test-session-123"
-			requestBody := model.UpdateSessionRequest{
-				Action: tc.Action,
-				Tag:    tc.Tag,
-			}
-
-			jsonBody, _ := json.Marshal(requestBody)
-			req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-			req.Header.Set("Content-Type", "application/json")
-
-			// Set URL params
-			rctx := chi.NewRouteContext()
-			rctx.URLParams.Add("sessionId", sessionId)
-			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-			// Add required context values
-			ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-			ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-			ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-			req = req.WithContext(ctx)
-
-			w := httptest.NewRecorder()
-
-			// No store expectations: any GetSessions/UpdateSessionTags call means
-			// the guard fell through and gomock fails the test.
-			handler.UpdateSession(w, req)
-
-			assert.Equal(t, http.StatusBadRequest, w.Code)
-		})
-	}
-}
-
-func TestUpdateSessionAutomationSession(t *testing.T) {
-	type testCase struct {
-		Action string
-		Tag    string
-	}
-
-	// Both directions are blocked: an automation transcript's tags are read-only as a
-	// whole, not just its shared tag. Neither tag is reserved, so the reserved-tag
-	// guard cannot be what rejects these.
-	cases := []testCase{
-		{Action: "add", Tag: "investigation"},
-		{Action: "remove", Tag: model.SessionTagShared},
-	}
-
-	for _, tc := range cases {
-		t.Run(fmt.Sprintf("%s-%s", tc.Action, tc.Tag), func(t *testing.T) {
-			srv := &Server{
-				Authorizer: &rbac.FakeAuthorizer{Authorized: true},
-			}
-			ctrl := gomock.NewController(t)
-			mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-			// No expectations: reaching canRemoveTag means the guard is misplaced.
-			mockCaseStore := mock.NewMockCasestore(ctrl)
-			defer ctrl.Finish()
-
-			srv.Assistantstore = mockAssistantStore
-			srv.Casestore = mockCaseStore
-
-			handler := NewAssistantHandler(srv)
-
-			sessionId := "test-session-123"
-			requestBody := model.UpdateSessionRequest{
-				Action: tc.Action,
-				Tag:    tc.Tag,
-			}
-
-			jsonBody, _ := json.Marshal(requestBody)
-			req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-			req.Header.Set("Content-Type", "application/json")
-
-			rctx := chi.NewRouteContext()
-			rctx.URLParams.Add("sessionId", sessionId)
-			req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-			ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-			ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-			ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-			req = req.WithContext(ctx)
-
-			w := httptest.NewRecorder()
-
-			mockSession := []*model.AssistantSession{
-				{
-					Auditable: model.Auditable{
-						UserId: "test-user-123",
-					},
-					SessionId: sessionId,
-					Title:     "Nightly alert triage",
-					Tags:      model.AutomationSessionTags,
-				},
-			}
-
-			// The lookup must opt into automation sessions, or the handler would 404
-			// before reaching the guard.
-			mockAssistantStore.EXPECT().GetSessions(
-				gomock.Any(),
-				gomock.Any(),
-			).DoAndReturn(func(_ context.Context, opts ...model.GetSessionsOpt) ([]*model.AssistantSession, error) {
-				gso := &model.GetSessionsOpts{}
-				for _, opt := range opts {
-					opt(gso)
-				}
-				assert.True(t, gso.IncludeAutomationSessions())
-
-				return mockSession, nil
-			})
-
-			// No UpdateSessionTags expectation: the guard must reject before any write.
-			handler.UpdateSession(w, req)
-
-			assert.Equal(t, http.StatusConflict, w.Code)
-		})
-	}
-}
-
-func TestUpdateSessionRemoveTagAttachedToCase(t *testing.T) {
-	// Create mock server
-	srv := &Server{
-		Authorizer: &rbac.FakeAuthorizer{Authorized: true},
-	}
-	ctrl := gomock.NewController(t)
-	mockAssistantStore := mock.NewMockAssistantstore(ctrl)
-	mockCaseStore := mock.NewMockCasestore(ctrl)
-	defer ctrl.Finish()
-
-	srv.Assistantstore = mockAssistantStore
-	srv.Casestore = mockCaseStore
-
-	handler := NewAssistantHandler(srv)
-
-	// Test data
-	sessionId := "test-session-123"
-	requestBody := model.UpdateSessionRequest{
-		Action: "remove",
-		Tag:    "case-1234",
-	}
-
-	jsonBody, _ := json.Marshal(requestBody)
-	req := httptest.NewRequest("PUT", fmt.Sprintf("/assistant/sessions/%s", sessionId), bytes.NewBuffer(jsonBody))
-	req.Header.Set("Content-Type", "application/json")
-
-	// Set URL params
-	rctx := chi.NewRouteContext()
-	rctx.URLParams.Add("sessionId", sessionId)
-	req = req.WithContext(context.WithValue(req.Context(), chi.RouteCtxKey, rctx))
-
-	// Add required context values
-	ctx := context.WithValue(req.Context(), web.ContextKeyRequestorId, "test-user-123")
-	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
-	ctx = context.WithValue(ctx, web.ContextKeyRequestId, "test-request-456")
-	req = req.WithContext(ctx)
-
-	w := httptest.NewRecorder()
-
-	// Mock existing session data with the tag to remove
-	mockSession := []*model.AssistantSession{
-		{
-			Auditable: model.Auditable{
-				UserId: "test-user-123",
-			},
-			SessionId: sessionId,
-			Title:     "Test Session",
-			Tags:      []string{"case-1234"},
-		},
-	}
-
-	// Set up mock expectations
-	mockAssistantStore.EXPECT().GetSessions(
-		gomock.Any(),
-		gomock.Any(),
-	).Return(mockSession, nil)
-
-	// Mock that the session is attached to cases (cannot remove)
-	mockCaseStore.EXPECT().GetCaseIdsWithArtifact(
-		gomock.Any(),
-		"assistant_chat",
-		sessionId,
-	).Return([]string{"case-1", "case-2"}, nil)
-
-	// Execute the handler
-	handler.UpdateSession(w, req)
-
-	// Verify response
-	assert.Equal(t, http.StatusConflict, w.Code)
 }
 
 func TestRemoveAuxData(t *testing.T) {
@@ -3645,8 +3184,10 @@ func TestRespondToolTurnError(t *testing.T) {
 // The handler maps the manager's errors by message; the assistant module owns the
 // real values, which the server package cannot import.
 var (
-	errSystemImmutableStub = errors.New("ERROR_SYSTEM_AGENT_IMMUTABLE")
-	errNotFoundStub        = errors.New("ERROR_AGENT_NOT_FOUND")
+	errSystemImmutableStub  = errors.New("ERROR_SYSTEM_AGENT_IMMUTABLE")
+	errNotFoundStub         = errors.New("ERROR_AGENT_NOT_FOUND")
+	errNameConflictStub     = errors.New("ERROR_NAME_CONFLICT")
+	errMigrationPendingStub = errors.New("ERROR_SKILL_MIGRATION_PENDING")
 )
 
 // agentConfigRouter wires the real routes so tests exercise chi's path handling.
@@ -3666,10 +3207,20 @@ func agentConfigRouterAuthorized(t *testing.T, authorized bool) (*chi.Mux, *mock
 	manager := mock.NewMockAssistantManager(ctrl)
 	srv.AssistantManager = manager
 
+	return licensedAssistantRouter(t, srv), manager
+}
+
+// licensedAssistantRouter wires the real routes behind an OAI license.
+func licensedAssistantRouter(t *testing.T, srv *Server) *chi.Mux {
+	t.Helper()
+
+	licensing.Test(licensing.FEAT_OAI, 0, 0, "", "")
+	t.Cleanup(licensing.Shutdown)
+
 	r := chi.NewRouter()
 	RegisterAssistantRoutes(srv, r, "/assistant")
 
-	return r, manager
+	return r
 }
 
 func agentConfigRequest(method, target string, body any) *http.Request {
@@ -3690,6 +3241,73 @@ func agentConfigContext(ctx context.Context) context.Context {
 	ctx = context.WithValue(ctx, web.ContextKeyRequestStart, time.Now())
 
 	return context.WithValue(ctx, web.ContextKeyRequestId, "test-request")
+}
+
+func TestAssistantEnabled(t *testing.T) {
+	defer licensing.Shutdown()
+
+	cases := []struct {
+		name     string
+		license  func()
+		expected bool
+	}{
+		{"no license", licensing.Shutdown, false},
+		{"license without oai", func() { licensing.Test(licensing.FEAT_NTF, 0, 0, "", "") }, false},
+		{"license with oai", func() { licensing.Test(licensing.FEAT_OAI, 0, 0, "", "") }, true},
+		{"license with every feature", func() { licensing.Test("", 0, 0, "", "") }, true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.license()
+
+			called := false
+			next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				called = true
+			})
+
+			h := NewAssistantHandler(&Server{})
+			w := httptest.NewRecorder()
+			h.assistantEnabled(next).ServeHTTP(w, agentConfigRequest(http.MethodGet, "/assistant/sessions", nil))
+
+			assert.Equal(t, tc.expected, called)
+			if !tc.expected {
+				assert.Equal(t, http.StatusBadRequest, w.Code)
+				assert.Equal(t, "ERROR_LICENSE_INVALID", w.Body.String())
+			}
+		})
+	}
+}
+
+func TestAssistantRoutesRequireLicense(t *testing.T) {
+	routes := []struct {
+		method string
+		target string
+	}{
+		{http.MethodGet, "/assistant/automations"},
+		{http.MethodPost, "/assistant/chat"},
+		{http.MethodPost, "/assistant/tool/x"},
+		{http.MethodPut, "/assistant/agents/a"},
+		{http.MethodGet, "/assistant/admin/stats"},
+		{http.MethodDelete, "/assistant/memories/id"},
+	}
+
+	for _, route := range routes {
+		t.Run(route.method+" "+route.target, func(t *testing.T) {
+			// The mock manager expects no calls, so a request that got past the gate fails here.
+			r, _ := agentConfigRouterAuthorized(t, false)
+			licensing.Shutdown()
+
+			req := agentConfigRequest(route.method, route.target, nil)
+			req.Header.Set("Accept", "text/event-stream")
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req)
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Equal(t, "ERROR_LICENSE_INVALID", w.Body.String())
+		})
+	}
 }
 
 func TestSaveAgentDecodesNameFromPath(t *testing.T) {
@@ -3771,6 +3389,30 @@ func TestSaveSkillDecodesNameFromPath(t *testing.T) {
 	r.ServeHTTP(w, agentConfigRequest(http.MethodPut, "/assistant/skills/"+url.PathEscape("Threat Hunting"), model.StoredSkill{Name: "Threat Hunting"}))
 
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestSaveSkillMapsErrors(t *testing.T) {
+	cases := []struct {
+		name       string
+		err        error
+		wantStatus int
+	}{
+		{name: "saved", err: nil, wantStatus: http.StatusOK},
+		{name: "conflict", err: errNameConflictStub, wantStatus: http.StatusConflict},
+		{name: "migration pending", err: errMigrationPendingStub, wantStatus: http.StatusServiceUnavailable},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, manager := agentConfigRouter(t)
+			manager.EXPECT().SaveSkill(gomock.Any(), "Tuning", gomock.Any()).Return(c.err)
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, agentConfigRequest(http.MethodPut, "/assistant/skills/Tuning", model.StoredSkill{Name: "Tuning"}))
+
+			assert.Equal(t, c.wantStatus, w.Code)
+		})
+	}
 }
 
 func TestGetBalanceDecodesSelectorFromPath(t *testing.T) {
@@ -4020,11 +3662,12 @@ func TestDeleteMemoryMapsErrors(t *testing.T) {
 	}
 }
 
-// The assistant module owns the real error values, which the server package cannot import.
+// Stand-ins for the assistant module's errors, which the server package cannot import; the params
+// error wraps the real sentinel, which lives here.
 var (
 	errAutomationNotFoundStub     = errors.New("ERROR_AUTOMATION_NOT_FOUND")
 	errAutomationKindNotFoundStub = errors.New("ERROR_AUTOMATION_KIND_NOT_FOUND")
-	errAutomationParamsStub       = fmt.Errorf("%w: displayName is required", errors.New("ERROR_AUTOMATION_PARAMS_INVALID"))
+	errAutomationParamsStub       = fmt.Errorf("%w: displayName is required", ErrInvalidAutomationParams)
 	errAutomationRunNotFoundStub  = errors.New("ERROR_AUTOMATION_RUN_NOT_FOUND")
 )
 
@@ -4063,10 +3706,7 @@ func automationRouter(t *testing.T, authorized bool) (*chi.Mux, *mock.MockAssist
 	manager := mock.NewMockAssistantManager(ctrl)
 	srv.AssistantManager = manager
 
-	r := chi.NewRouter()
-	RegisterAssistantRoutes(srv, r, "/assistant")
-
-	return r, manager, auth
+	return licensedAssistantRouter(t, srv), manager, auth
 }
 
 const automationHandlerTestId = "5c0b1f2e-0c6d-4a71-9f3e-1b8a2d4c6e90"
@@ -4172,10 +3812,14 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 		name       string
 		err        error
 		wantStatus int
+		wantBody   string
 	}{
 		{name: "saved", err: nil, wantStatus: http.StatusOK},
 		{name: "unknown kind", err: errAutomationKindNotFoundStub, wantStatus: http.StatusBadRequest},
-		{name: "bad params", err: errAutomationParamsStub, wantStatus: http.StatusBadRequest},
+		{name: "bad params", err: errAutomationParamsStub, wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_PARAMS_INVALID"},
+		{name: "bad filter", err: fmt.Errorf("%w: %w", errors.New("ERROR_AUTOMATION_FILTER_INVALID"), ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_FILTER_INVALID"},
+		{name: "bad group by", err: fmt.Errorf("%w: %w", errors.New("ERROR_AUTOMATION_GROUPBY_INVALID"), ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_GROUPBY_INVALID"},
+		{name: "bad floor", err: fmt.Errorf("%w: %w", errors.New("ERROR_AUTOMATION_FLOOR_INVALID"), ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest, wantBody: "ERROR_AUTOMATION_FLOOR_INVALID"},
 		{name: "missing", err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
 		{name: "broken", err: errors.New("no requestor in context"), wantStatus: http.StatusInternalServerError},
 	}
@@ -4190,6 +3834,9 @@ func TestSaveAutomationMapsErrors(t *testing.T) {
 				model.Automation{DisplayName: "Nightly"}))
 
 			assert.Equal(t, c.wantStatus, w.Code)
+			if c.wantBody != "" {
+				assert.Equal(t, c.wantBody, w.Body.String())
+			}
 		})
 	}
 }
@@ -4266,6 +3913,8 @@ func TestAutomationRoutesRefuseAnUnauthorizedRequestor(t *testing.T) {
 		{http.MethodGet, "/assistant/automations/" + automationHandlerTestId + "/runs/" + automationHandlerTestRunId, read},
 		{http.MethodGet, "/assistant/automations/activity", read},
 		{http.MethodGet, "/assistant/automations/runs", read},
+		{http.MethodPost, "/assistant/automations/" + automationHandlerTestId + "/runs", write},
+		{http.MethodPost, "/assistant/automations/" + automationHandlerTestId + "/runs/" + automationHandlerTestRunId + "/stop", write},
 	}
 
 	for _, c := range cases {
@@ -4354,7 +4003,7 @@ func TestGetAllAutomationRunsMapsErrors(t *testing.T) {
 	}{
 		{name: "found", err: nil, wantStatus: http.StatusOK},
 		{name: "bad automation", err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
-		{name: "search too long", err: errors.New("ERROR_AUTOMATION_PARAMS_INVALID: search must be at most 256 characters"), wantStatus: http.StatusBadRequest},
+		{name: "search too long", err: fmt.Errorf("%w: search must be at most 256 characters", ErrInvalidAutomationParams), wantStatus: http.StatusBadRequest},
 		{name: "broken", err: errors.New("postgres is down"), wantStatus: http.StatusInternalServerError},
 	}
 
@@ -4615,8 +4264,7 @@ func TestCloneSession_OntoAlertNeedsBothParameters(t *testing.T) {
 
 func TestCloneSession_Route(t *testing.T) {
 	srv, _, mockStore := newAssistantTestServer(t, true)
-	r := chi.NewRouter()
-	RegisterAssistantRoutes(srv, r, "/assistant")
+	r := licensedAssistantRouter(t, srv)
 
 	mockStore.EXPECT().CloneSession(gomock.Any(), "abc", "", "").Return(&model.AssistantSession{SessionId: "new"}, nil)
 
@@ -4636,92 +4284,8 @@ func updateSessionRequest(sessionId string, body model.UpdateSessionRequest) *ht
 	return withAssistantContext(req)
 }
 
-// Sharing follows every descendant; one already in the target state is left alone.
-// The shared tag reaches the root and every descendant in one store write.
-func TestUpdateSession_ShareCascadesToDescendants(t *testing.T) {
-	tests := []struct {
-		name   string
-		action string
-		root   []string
-		child  []string
-	}{
-		{name: "add", action: "add", root: []string{"case-1"}, child: nil},
-		{name: "remove", action: "remove", root: []string{"shared", "case-1"}, child: []string{"incognito", "shared"}},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			srv, _, mockStore := newAssistantTestServer(t, true)
-			ctrl := gomock.NewController(t)
-			mockCaseStore := mock.NewMockCasestore(ctrl)
-			srv.Casestore = mockCaseStore
-			handler := NewAssistantHandler(srv)
-
-			owner := model.Auditable{UserId: "test-user"}
-			mockStore.EXPECT().GetSessions(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, opts ...model.GetSessionsOpt) ([]*model.AssistantSession, error) {
-				applied := &model.GetSessionsOpts{}
-				for _, opt := range opts {
-					opt(applied)
-				}
-				assert.True(t, applied.Descendants())
-				assert.False(t, applied.MessageMeta())
-				return []*model.AssistantSession{
-					{Auditable: owner, SessionId: "root", Tags: tc.root},
-					{Auditable: owner, SessionId: "child", ParentSessionId: "root", Tags: tc.child},
-					{Auditable: owner, SessionId: "grand", ParentSessionId: "child", Tags: []string{"shared"}},
-				}, nil
-			})
-			mockCaseStore.EXPECT().GetCaseIdsWithArtifact(gomock.Any(), "assistant_chat", "root").Return([]string{}, nil).AnyTimes()
-
-			mockStore.EXPECT().ToggleSessionsTag(gomock.Any(), []string{"root", "child", "grand"}, "shared", tc.action == "add").Return(nil)
-
-			w := httptest.NewRecorder()
-			handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: tc.action, Tag: "shared"}))
-
-			assert.Equal(t, http.StatusNoContent, w.Code)
-		})
-	}
-}
-
-func TestUpdateSession_OtherTagsDoNotCascade(t *testing.T) {
-	srv, _, mockStore := newAssistantTestServer(t, true)
-	handler := NewAssistantHandler(srv)
-
-	owner := model.Auditable{UserId: "test-user"}
-	mockStore.EXPECT().GetSessions(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, opts ...model.GetSessionsOpt) ([]*model.AssistantSession, error) {
-		applied := &model.GetSessionsOpts{}
-		for _, opt := range opts {
-			opt(applied)
-		}
-		assert.False(t, applied.Descendants())
-		return []*model.AssistantSession{{Auditable: owner, SessionId: "root"}}, nil
-	})
-	mockStore.EXPECT().UpdateSessionTags(gomock.Any(), "root", []string{"case-1"}).Return(nil)
-
-	w := httptest.NewRecorder()
-	handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: "add", Tag: "case-1"}))
-
-	assert.Equal(t, http.StatusNoContent, w.Code)
-}
-
-func TestUpdateSession_DescendantWriteFailure(t *testing.T) {
-	srv, _, mockStore := newAssistantTestServer(t, true)
-	handler := NewAssistantHandler(srv)
-
-	owner := model.Auditable{UserId: "test-user"}
-	mockStore.EXPECT().GetSessions(gomock.Any(), gomock.Any()).Return([]*model.AssistantSession{
-		{Auditable: owner, SessionId: "root"},
-		{Auditable: owner, SessionId: "child", ParentSessionId: "root"},
-	}, nil)
-	mockStore.EXPECT().ToggleSessionsTag(gomock.Any(), []string{"root", "child"}, "shared", true).Return(errors.New("es down"))
-
-	w := httptest.NewRecorder()
-	handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: "add", Tag: "shared"}))
-
-	assert.Equal(t, http.StatusInternalServerError, w.Code)
-}
-
 func TestUpdateSession_InvalidAction(t *testing.T) {
+	// No manager expectations: the request must be rejected before UpdateSessionTag.
 	srv, _, _ := newAssistantTestServer(t, true)
 	handler := NewAssistantHandler(srv)
 
@@ -4729,22 +4293,117 @@ func TestUpdateSession_InvalidAction(t *testing.T) {
 	handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: "toggle", Tag: "shared"}))
 
 	assert.Equal(t, http.StatusBadRequest, w.Code)
+	assert.Equal(t, "ERROR_SESSION_TAG_ACTION_INVALID", w.Body.String())
+}
+func TestAutomationControlRoutes(t *testing.T) {
+	runs := "/assistant/automations/" + automationHandlerTestId + "/runs"
+	stop := runs + "/" + automationHandlerTestRunId + "/stop"
+
+	cases := []struct {
+		name       string
+		path       string
+		body       string
+		denied     bool
+		called     bool
+		disable    bool
+		err        error
+		wantStatus int
+		wantBody   []string
+		wantEmpty  bool
+	}{
+		{name: "run now answers the run", path: runs, called: true, wantStatus: http.StatusOK,
+			wantBody: []string{automationHandlerTestRunId, `"startedBy":"test-user"`}},
+		{name: "run now: malformed id", path: runs, called: true, err: errAutomationParamsStub, wantStatus: http.StatusBadRequest},
+		{name: "run now: unknown kind", path: runs, called: true, err: errAutomationKindNotFoundStub, wantStatus: http.StatusBadRequest},
+		{name: "run now: unlicensed", path: runs, called: true, err: errors.New("ERROR_LICENSE_INVALID"), wantStatus: http.StatusBadRequest},
+		{name: "run now: missing", path: runs, called: true, err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
+		{name: "run now: in flight", path: runs, called: true, err: errors.New("ERROR_AUTOMATION_RUN_IN_FLIGHT"), wantStatus: http.StatusConflict},
+		{name: "run now: agent unavailable", path: runs, called: true, err: errors.New("ERROR_AUTOMATION_AGENT_UNAVAILABLE"), wantStatus: http.StatusConflict},
+		{name: "run now: scheduler off", path: runs, called: true, err: errors.New("ERROR_AUTOMATION_SCHEDULER_UNAVAILABLE"), wantStatus: http.StatusServiceUnavailable},
+		{name: "run now: broken", path: runs, called: true, err: errors.New("postgres is down"), wantStatus: http.StatusInternalServerError},
+		{name: "stop with no body", path: stop, called: true, wantStatus: http.StatusAccepted, wantEmpty: true},
+		{name: "stop with an empty body", path: stop, body: "{}", called: true, wantStatus: http.StatusAccepted, wantEmpty: true},
+		{name: "stop without disable", path: stop, body: `{"disable":false}`, called: true, wantStatus: http.StatusAccepted, wantEmpty: true},
+		{name: "stop and disable", path: stop, body: `{"disable":true}`, called: true, disable: true, wantStatus: http.StatusAccepted, wantEmpty: true},
+		// The strict mock fails if a body that doesn't decode still reaches the manager.
+		{name: "stop: malformed body", path: stop, body: `{"disable":"yes"}`, wantStatus: http.StatusBadRequest},
+		// Permission is checked before the body is read.
+		{name: "stop: refused before decoding", path: stop, body: `{"disable":"yes"}`, denied: true, wantStatus: http.StatusForbidden},
+		{name: "stop: malformed id", path: stop, called: true, err: errAutomationParamsStub, wantStatus: http.StatusBadRequest},
+		{name: "stop: missing", path: stop, called: true, err: errAutomationNotFoundStub, wantStatus: http.StatusNotFound},
+		{name: "stop: not in flight", path: stop, called: true, err: errors.New("ERROR_AUTOMATION_RUN_NOT_IN_FLIGHT"), wantStatus: http.StatusConflict},
+		{name: "stop: broken", path: stop, called: true, err: errors.New("salt is down"), wantStatus: http.StatusInternalServerError},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r, manager, auth := automationRouter(t, !c.denied)
+
+			switch {
+			case !c.called:
+			case c.path == runs && c.err == nil:
+				manager.EXPECT().RunAutomationNow(gomock.Any(), automationHandlerTestId).
+					Return(&model.AutomationRunRecord{Id: automationHandlerTestRunId, StartedBy: "test-user"}, nil)
+			case c.path == runs:
+				manager.EXPECT().RunAutomationNow(gomock.Any(), automationHandlerTestId).Return(nil, c.err)
+			default:
+				manager.EXPECT().StopAutomationRun(gomock.Any(), automationHandlerTestId, automationHandlerTestRunId, c.disable).Return(c.err)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, c.path, strings.NewReader(c.body))
+			req.Header.Set("Content-Type", "application/json")
+
+			w := httptest.NewRecorder()
+			r.ServeHTTP(w, req.WithContext(agentConfigContext(req.Context())))
+
+			assert.Equal(t, c.wantStatus, w.Code)
+			assert.Equal(t, []string{"config/write"}, auth.asked)
+
+			for _, want := range c.wantBody {
+				assert.Contains(t, w.Body.String(), want)
+			}
+
+			if c.wantEmpty {
+				assert.Empty(t, strings.TrimSpace(w.Body.String()))
+			}
+		})
+	}
 }
 
-// A root that is already shared still pushes the tag to descendants that missed it.
-func TestUpdateSession_ReshareReachesDescendants(t *testing.T) {
-	srv, _, mockStore := newAssistantTestServer(t, true)
-	handler := NewAssistantHandler(srv)
+// The manager mock has no expectations: a missing id must be refused before it is called.
+func TestAutomationControlHandlersRequireIds(t *testing.T) {
+	cases := []struct {
+		name  string
+		serve func(*AssistantHandler, http.ResponseWriter, *http.Request)
+		id    string
+		runId string
+		want  string
+	}{
+		{name: "run now without an automation id", serve: (*AssistantHandler).RunAutomationNow, want: "id is required"},
+		{name: "stop without an automation id", serve: (*AssistantHandler).StopAutomationRun, runId: automationHandlerTestRunId, want: "id is required"},
+		{name: "stop without a run id", serve: (*AssistantHandler).StopAutomationRun, id: automationHandlerTestId, want: "runId is required"},
+	}
 
-	owner := model.Auditable{UserId: "test-user"}
-	mockStore.EXPECT().GetSessions(gomock.Any(), gomock.Any()).Return([]*model.AssistantSession{
-		{Auditable: owner, SessionId: "root", Tags: []string{"shared"}},
-		{Auditable: owner, SessionId: "child", ParentSessionId: "root"},
-	}, nil)
-	mockStore.EXPECT().ToggleSessionsTag(gomock.Any(), []string{"root", "child"}, "shared", true).Return(nil)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			t.Cleanup(ctrl.Finish)
 
-	w := httptest.NewRecorder()
-	handler.UpdateSession(w, updateSessionRequest("root", model.UpdateSessionRequest{Action: "add", Tag: "shared"}))
+			h := NewAssistantHandler(&Server{
+				Authorizer:       &recordingAuthorizer{authorized: true},
+				AssistantManager: mock.NewMockAssistantManager(ctrl),
+			})
 
-	assert.Equal(t, http.StatusNoContent, w.Code)
+			rctx := chi.NewRouteContext()
+			rctx.URLParams.Add("id", c.id)
+			rctx.URLParams.Add("runId", c.runId)
+			req := httptest.NewRequest(http.MethodPost, "/assistant/automations/runs", strings.NewReader(""))
+
+			w := httptest.NewRecorder()
+			c.serve(h, w, req.WithContext(context.WithValue(agentConfigContext(req.Context()), chi.RouteCtxKey, rctx)))
+
+			assert.Equal(t, http.StatusBadRequest, w.Code)
+			assert.Contains(t, w.Body.String(), c.want)
+		})
+	}
 }

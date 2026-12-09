@@ -12,6 +12,7 @@ import (
 	"crypto/md5"
 	"errors"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -211,6 +212,38 @@ func (impl *StaticRbacAuthorizer) GetRolesForAuthId(ctx context.Context, id stri
 	}
 	sort.Strings(returnedRoles)
 	return nil, returnedRoles
+}
+
+func (impl *StaticRbacAuthorizer) GetRequestorPermissions(ctx context.Context) []string {
+	permissions := make([]string, 0)
+
+	requestorId, ok := ctx.Value(web.ContextKeyRequestorId).(string)
+	if !ok {
+		return permissions
+	}
+
+	impl.mutex.Lock()
+	defer impl.mutex.Unlock()
+
+	// Custom role files can nest roles in a cycle, so track visited entries.
+	visited := make(map[string]bool)
+	stack := slices.Clone(impl.userMap[requestorId])
+	for len(stack) > 0 {
+		entry := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if visited[entry] {
+			continue
+		}
+		visited[entry] = true
+
+		if strings.Contains(entry, "/") {
+			permissions = append(permissions, entry)
+		}
+		stack = append(stack, impl.roleMap[entry]...)
+	}
+
+	sort.Strings(permissions)
+	return permissions
 }
 
 func (impl *StaticRbacAuthorizer) UpdateRoleMap(newRoleMap map[string][]string) {

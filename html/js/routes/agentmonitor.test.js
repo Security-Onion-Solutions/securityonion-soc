@@ -16,6 +16,9 @@ require('./agentmonitor.js');
 let comp;
 let originalConsole;
 
+// The permissions this page checks, as the default analyst role holds them.
+const ANALYST_PERMISSIONS = ['assistant/read', 'assistant/read_authored', 'assistant/write_authored', 'automations/read', 'events/read', 'memory/read_authored', 'memory/write_self'];
+
 const agenticParams = () => ({ enabled: true, agentic: true, agentMapping: { Investigator: 'claude-sonnet@soai' } });
 
 const TRIAGE_ID = 'a1d3f5b7-9c2e-4e68-8b4a-6f0c2d9e7b13';
@@ -172,6 +175,7 @@ beforeEach(() => {
 
   comp.$root.isLicensed = jest.fn().mockReturnValue(true);
   comp.$root.user = { id: 'analyst-1', roles: ['analyst'] };
+  comp.$root.permissions = ANALYST_PERMISSIONS;
   comp.$root.showError = jest.fn();
   comp.$root.startLoading = jest.fn();
   comp.$root.stopLoading = jest.fn();
@@ -225,6 +229,15 @@ test('the page is available only when licensed, enabled and agentic', async () =
   comp.$root.isLicensed = jest.fn().mockReturnValue(false);
   comp.initAssistant(agenticParams());
   expect(comp.assistantEnabled).toBe(false);
+});
+
+test('initAssistant shows the error banner while Onion AI is in fault', () => {
+  comp.$root.assistantStatus = 'fault';
+
+  comp.initAssistant(agenticParams());
+
+  expect(comp.$root.showError).toHaveBeenCalledWith(comp.i18n.assistantStatusFault);
+  comp.$root.assistantStatus = null;
 });
 
 test('initAssistant tolerates empty parameters and loads nothing', () => {
@@ -449,6 +462,20 @@ test('a link to another run while the page is open searches again from page one'
   expect(comp.expandedRuns).toEqual([]);
 });
 
+test('without events/read, a link to a run finds it but does not open it', async () => {
+  await load();
+  comp.expandedRuns = [];
+  comp.loadRunItems = jest.fn();
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'events/read');
+  comp.pendingRunId = 'run-1';
+
+  comp.openPendingRun();
+
+  expect(comp.pendingRunId).toBe('');
+  expect(comp.expandedRuns).toEqual([]);
+  expect(comp.loadRunItems).not.toHaveBeenCalled();
+});
+
 test('the automation filter lists every automation after All', async () => {
   await load();
 
@@ -581,6 +608,16 @@ test('a session that is gone or not readable reaches the not-found view without 
   expect(comp.watchedTranscript()).toBeNull();
   expect(comp.watchedIsLive()).toBe(false);
   expect(comp.$root.showError).not.toHaveBeenCalled();
+});
+
+test('without assistant/read_authored, no transcript is requested', async () => {
+  const get = serve();
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'assistant/read_authored');
+
+  await comp.loadTranscript('s-ps');
+
+  expect(get).not.toHaveBeenCalled();
+  expect(comp.transcriptLoading).toBe(false);
 });
 
 test('any other transcript failure is reported', async () => {
@@ -758,9 +795,8 @@ test('the details tab lists the work item as key/value rows', async () => {
   expect(rows.find(r => r.key === comp.i18n.agentMonitorGroup).value).toBe('—');
 });
 
-test('for an admin, the automation row links to that automation in Agent Studio', async () => {
+test('with assistant/read, the automation row links to that automation in Agent Studio', async () => {
   await load();
-  comp.$root.user = { id: 'admin-1', roles: ['superuser'] };
 
   for (const item of [itemById('item-ps'), itemById('item-mimi')]) {
     const row = comp.itemDetails(item).find(r => r.key === comp.i18n.agentMonitorAutomation);
@@ -768,22 +804,28 @@ test('for an admin, the automation row links to that automation in Agent Studio'
   }
   expect(comp.automationConfigLink({})).toBeNull();
 
-  // Agent Studio stays admin-only.
-  comp.$root.user = { id: 'analyst-1', roles: ['analyst'] };
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'assistant/read');
   expect(comp.automationConfigLink(itemById('item-ps'))).toBeNull();
 });
 
 test('anyone with automations/read sees the page; anyone else loads nothing', () => {
-  for (const roles of [['analyst'], ['auditor'], ['superuser']]) {
-    comp.$root.user = { id: 'u', roles };
-    expect(comp.$root.canReadAutomations()).toBe(true, roles[0]);
-  }
+  comp.loadData = jest.fn();
+  comp.initAssistant(agenticParams());
+  expect(comp.loadData).toHaveBeenCalled();
 
-  comp.$root.user = { id: 'u', roles: ['limited-analyst'] };
-  expect(comp.$root.canReadAutomations()).toBe(false);
+  comp.$root.permissions = ANALYST_PERMISSIONS.filter(p => p !== 'automations/read');
   comp.loadData = jest.fn();
   comp.initAssistant(agenticParams());
   expect(comp.loadData).not.toHaveBeenCalled();
+});
+
+test('the config links need both config/read and config/write', () => {
+  comp.$root.permissions = ['config/read', 'config/write'];
+  expect(comp.canOpenConfigEntry()).toBe(true);
+  comp.$root.permissions = ['config/write'];
+  expect(comp.canOpenConfigEntry()).toBe(false);
+  comp.$root.permissions = ['config/read'];
+  expect(comp.canOpenConfigEntry()).toBe(false);
 });
 
 test('the key/value tabs follow the item, with result only once there is one', async () => {
@@ -1079,4 +1121,253 @@ test('hiding empty runs persists, including when turned off', () => {
   comp.hideEmptyRuns = false;
   comp.loadLocalSettings();
   expect(comp.hideEmptyRuns).toBe(true);
+});
+
+describe('run strip and stop', () => {
+  const RUN_A = '3f1a7c0e-9b21-4d8a-bc55-2e77a1f0c934';
+  const monitor = routes.find(r => r.name === 'agentmonitor').component;
+  const fs = require('fs');
+  const path = require('path');
+  const tmpl = fs.readFileSync(path.resolve(__dirname, '../../pages/agentmonitor.html'), 'utf8');
+
+  const NOW = Date.parse('2026-10-02T12:05:00Z');
+  const run = (extra = {}) => Object.assign({
+    id: RUN_A, automationId: TRIAGE_ID, displayName: 'Alert Triage', state: 'running',
+    startTime: '2026-10-02T12:00:00Z', items: [],
+  }, extra);
+  const snapshot = (generatedAt, runs) => ({ generatedAt, schedulerRunning: true, pool: {}, runs });
+
+  beforeEach(() => {
+    comp.$root.getUserById = jest.fn(async (id) => (id === 'admin-1' ? { id, email: 'admin@example.com' } : null));
+    comp.$root.getUserDisplayName = jest.fn(user => user.email);
+    comp.now = NOW;
+  });
+
+  test('applied runs carry who started and stopped them, falling back to the id', async () => {
+    comp.applyActivity(snapshot('2026-10-02T12:05:00Z', [run({ startedBy: 'admin-1', stoppedBy: 'mom-client' })]));
+    await settle();
+
+    expect(comp.runs[0].automationName).toBe('Alert Triage');
+    expect(comp.runs[0].startedByName).toBe('admin@example.com');
+    expect(comp.runs[0].stoppedByName).toBe('mom-client');
+  });
+
+  test.each([
+    ['running', {}, false, 'running'],
+    ['stopping', { stoppedBy: 'admin-1' }, true, 'stopping'],
+    ['stopped', { stoppedBy: 'admin-1', state: 'stopped' }, false, 'stopped'],
+  ])('a %s run: stopping only while in flight with a stopper', (_, extra, stopping, cardState) => {
+    expect(comp.$root.automationRunStopping(run(extra))).toBe(stopping);
+    expect(comp.runCardState(run(extra))).toBe(cardState);
+  });
+
+  const ending = [
+    { id: 'i1', state: 'running', runId: RUN_A },
+    { id: 'i2', state: 'running', runId: RUN_A },
+    { id: 'i3', state: 'running', runId: 'another-run' },
+    { id: 'i4', state: 'pending', runId: RUN_A },
+  ];
+  test.each([
+    ['open items', { items: [{ id: 'i1', state: 'running', runId: RUN_A }, { id: 'i2', state: 'pending' }] }, 'Schedule · 5:00 · 2 open item(s)'],
+    ['scanning', { startedBy: 'admin-1', startedByName: 'Admin' }, 'Admin · 5:00 · Scanning'],
+    // Only this run's running items are sessions still ending.
+    ['stopping with sessions ending', { stoppedBy: 'admin-1', stoppedByName: 'Admin', items: ending }, 'Stopped - Waiting on 2 session(s)'],
+    ['stopping with none left', { stoppedBy: 'admin-1', stoppedByName: 'Admin' }, 'Stopped'],
+  ])('card subtitle, %s', (_, extra, expected) => {
+    expect(comp.runCardSubtitle(run(extra))).toBe(expected);
+  });
+
+  test('Stop shows only with config/write, and is never disabled', () => {
+    expect(tmpl).toMatch(/<v-btn v-if="\$root\.userHasPerm\('config\/write'\)"[^>]*data-aid="'agentmonitor_run_stop_' \+ run\.id"/);
+    const button = tmpl.match(/<v-btn v-if="\$root\.userHasPerm\('config\/write'\)"[^>]*openStopRun[^>]*>/)[0];
+    expect(button).toContain(':aria-disabled="stopPending[run.id]');
+    expect(button).not.toMatch(/\s:disabled=/);
+  });
+
+  test.each([
+    ['running', [{ id: TRIAGE_ID, enabled: true }], {}, 'Stop the current run of Alert Triage'],
+    ['stopping, automation on', [{ id: TRIAGE_ID, enabled: true }], { stoppedBy: 'admin-1' }, 'Stop Alert Triage again or turn it off'],
+    ['stopping, automation off', [{ id: TRIAGE_ID, enabled: false }], { stoppedBy: 'admin-1' }, 'Stop Alert Triage again'],
+    // A deleted automation has nothing to turn off.
+    ['stopping, automation deleted', [], { stoppedBy: 'admin-1' }, 'Stop Alert Triage again'],
+  ])('Stop\'s label names the automation, %s', (_, automations, extra, expected) => {
+    comp.automations = automations;
+    expect(comp.runStopLabel(Object.assign(run(extra), { automationName: 'Alert Triage' }))).toBe(expected);
+  });
+
+  test.each([
+    ['on', [{ id: TRIAGE_ID, enabled: true }], true],
+    ['off', [{ id: TRIAGE_ID, enabled: false }], false],
+    ['deleted', [], null],
+  ])('opening Stop reloads automations first, so an automation %s is offered turning off only when on', async (_, automations, enabled) => {
+    serve({ 'assistant/automations': automations });
+    await comp.openStopRun(Object.assign(run(), { automationName: 'Alert Triage' }), {});
+
+    expect(comp.$root.papi.get).toHaveBeenCalledWith('assistant/automations');
+    expect(comp.$root.startLoading).toHaveBeenCalledTimes(1);
+    expect(comp.$root.stopLoading).toHaveBeenCalledTimes(1);
+    expect(comp.stopRunTarget).toEqual({ automationId: TRIAGE_ID, runId: RUN_A, name: 'Alert Triage', enabled });
+    expect(comp.showStopDialog).toBe(true);
+  });
+
+  test('a stopping run\'s Stop still opens the dialog and posts its run', async () => {
+    const shown = Object.assign(run({ stoppedBy: 'admin-1' }), { automationName: 'Alert Triage' });
+    await comp.openStopRun(shown, {});
+    const post = mockPapi('post', {});
+
+    await comp.stopRun(comp.stopRunTarget, false);
+
+    expect(post).toHaveBeenCalledWith('assistant/automations/' + TRIAGE_ID + '/runs/' + RUN_A + '/stop', { disable: false });
+  });
+
+  test.each([
+    ['succeeds', null, false, 'Stop Alert Triage again'],
+    // The run is stopped even though the automation stays on.
+    ['stops the run but fails to turn it off', new Error('ERROR_UPSTREAM_SERVICE_ERROR'), true, 'Stop Alert Triage again or turn it off'],
+  ])('Stop and turn off that %s loads activity even while paused, and the automations', async (_, failure, enabled, label) => {
+    comp.paused = true;
+    comp.automations = [{ id: TRIAGE_ID, enabled: true }];
+    const post = mockPapi('post', {}, failure);
+    serve({
+      'assistant/automations/activity': snapshot('2026-10-02T12:06:00Z', [run({ stoppedBy: 'admin-1' })]),
+      'assistant/automations': [{ id: TRIAGE_ID, enabled }],
+    });
+    const target = { automationId: TRIAGE_ID, runId: RUN_A, name: 'Alert Triage', enabled: true };
+
+    await comp.stopRun(target, true);
+
+    expect(post).toHaveBeenCalledWith('assistant/automations/' + TRIAGE_ID + '/runs/' + RUN_A + '/stop', { disable: true });
+    expect(comp.$root.showError).toHaveBeenCalledTimes(failure ? 1 : 0);
+    expect(comp.$root.startLoading).toHaveBeenCalledTimes(1);
+    expect(comp.$root.stopLoading).toHaveBeenCalledTimes(1);
+    expect(comp.runCardState(comp.runs[0])).toBe('stopping');
+    expect(comp.runStopLabel(Object.assign(comp.runs[0], { automationName: 'Alert Triage' }))).toBe(label);
+    expect(comp.stopPending[RUN_A]).toBeUndefined();
+  });
+
+  test('a plain Stop doesn\'t reload the automations', async () => {
+    mockPapi('post', {});
+    serve();
+
+    await comp.stopRun({ automationId: TRIAGE_ID, runId: RUN_A, name: 'Alert Triage', enabled: true }, false);
+
+    expect(comp.$root.papi.get).not.toHaveBeenCalledWith('assistant/automations');
+  });
+
+  test('a refused Stop shows the error and stops loading', async () => {
+    mockPapi('post', null, new Error('ERROR_AUTOMATION_RUN_NOT_IN_FLIGHT'));
+
+    await comp.stopRun({ automationId: TRIAGE_ID, runId: RUN_A, name: 'Alert Triage', enabled: true }, false);
+
+    expect(comp.$root.showError).toHaveBeenCalled();
+    expect(comp.$root.stopLoading).toHaveBeenCalled();
+    expect(comp.stopPending[RUN_A]).toBeUndefined();
+  });
+
+  test('a pending Stop ignores another click', async () => {
+    comp.stopPending[RUN_A] = true;
+    comp.loadAutomations = jest.fn();
+
+    await comp.openStopRun(Object.assign(run(), { automationName: 'Alert Triage' }), {});
+
+    expect(comp.loadAutomations).not.toHaveBeenCalled();
+    expect(comp.showStopDialog).toBe(false);
+  });
+
+  test('the status region announces stopping, then stopped when the run leaves', async () => {
+    mockPapi('post', {});
+    serve({ 'assistant/automations/activity': snapshot('2026-10-02T12:06:00Z', [run({ stoppedBy: 'admin-1' })]) });
+
+    await comp.stopRun({ automationId: TRIAGE_ID, runId: RUN_A, name: 'Alert Triage', enabled: true }, false);
+    expect(comp.automationAnnouncement).toBe('Alert Triage is stopping.');
+
+    comp.applyActivity(snapshot('2026-10-02T12:07:00Z', []));
+    expect(comp.automationAnnouncement).toBe('Alert Triage stopped.');
+
+    expect(tmpl).toMatch(/<div class="d-sr-only" role="status" aria-live="polite"[^>]*>\{\{ automationAnnouncement \}\}<\/div>/);
+  });
+
+  test('focus returns to the card\'s button, or to the In Flight heading once the card is gone', () => {
+    const heading = document.createElement('div');
+    heading.id = 'agentmonitor-inflight-heading';
+    heading.tabIndex = -1;
+    document.body.appendChild(heading);
+
+    const button = document.createElement('button');
+    document.body.appendChild(button);
+    comp.stopReturnFocus = button;
+    monitor.watch.showStopDialog.call(comp, false);
+    expect(document.activeElement).toBe(button);
+
+    button.remove();
+    comp.stopReturnFocus = button;
+    monitor.watch.showStopDialog.call(comp, false);
+    expect(document.activeElement).toBe(heading);
+
+    heading.remove();
+    expect(tmpl).toContain('<v-toolbar-title id="agentmonitor-inflight-heading" tabindex="-1"');
+  });
+
+  test('the run strip is a labelled list of cards keyed by run', () => {
+    expect(tmpl).toMatch(/<div v-if="isExpandedSection\('agentmonitor-inflight'\) && runs\.length"[^>]*role="list" :aria-label="i18n\.ariaAgentMonitorRuns"/);
+    expect(tmpl).toMatch(/<v-card v-for="run in runs" :key="run\.id"[^>]*role="listitem"/);
+    expect(tmpl.match(/<automation-stop-dialog/g)).toHaveLength(1);
+  });
+
+  test('attempt rows take each session\'s outcome from the server', () => {
+    const live = { state: 'running', sessionIds: ['s1', 's2', 's3'], sessionOutcomes: { s1: 'failed', s2: 'stopped', s3: 'running' } };
+    const rows = comp.attemptsFor(live).reverse();
+
+    expect(rows.map(r => r.state)).toEqual(['failed', 'stopped', 'running']);
+    expect(rows.map(r => r.live)).toEqual([false, false, true]);
+
+    // Back in the queue after a Stop: its newest attempt is Stopped, not Live.
+    const requeued = comp.attemptsFor({ state: 'pending', sessionIds: ['s1'], sessionOutcomes: { s1: 'stopped' } });
+    expect(requeued[0]).toEqual(expect.objectContaining({ state: 'stopped', live: false }));
+
+    const reported = comp.attemptsFor({ state: 'done', sessionIds: ['s1'], sessionOutcomes: { s1: 'report' } });
+    expect(reported[0]).toEqual(expect.objectContaining({ state: 'done', live: false }));
+  });
+
+  test('Run History\'s attempt rows use the outcomes its run details returned', async () => {
+    serve({
+      ['assistant/automations/' + TRIAGE_ID + '/runs/run-1']: Object.assign(runDetails(), {
+        items: [{ id: 'item-x', automationId: TRIAGE_ID, runId: 'run-2', state: 'running', sessionIds: ['s-x'], updateTime: ago(1000) }],
+        sessions: [{ sessionId: 's-x', itemId: 'item-x', outcome: 'stopped' }],
+      }),
+    });
+
+    await comp.loadRunItems({ id: 'run-1', automationId: TRIAGE_ID, automationName: 'Alert Triage' });
+
+    expect(comp.sessionOutcomes['s-x']).toBe('stopped');
+    expect(comp.attemptsFor(itemById('item-x'))[0]).toEqual(expect.objectContaining({ state: 'stopped', live: false }));
+  });
+
+  test('Run History has a Started by column and a stopped-run note', () => {
+    expect(comp.historyHeaders.map(h => h.value)).toEqual(['expand', 'automationName', 'startedByName', 'startTime', 'duration', 'done', 'failed', 'state']);
+    expect(tmpl).toMatch(/<v-alert v-if="run\.state === 'stopped'" type="info" variant="tonal" density="compact" icon="fa-circle-info"[^>]*data-aid="'agentmonitor_history_run_stopped_' \+ run\.id"/);
+  });
+
+  test.each([
+    ['scheduled', { state: 'succeeded' }, 'Schedule'],
+    ['manual', { startedBy: 'admin-1', startedByName: 'Admin' }, 'Admin'],
+  ])('Run History\'s Started by, %s', (_, shown, expected) => {
+    expect(comp.runStartedByLabel(shown)).toBe(expected);
+  });
+
+  test.each([
+    ['with a stopper', { stoppedBy: 'admin-1', stoppedByName: 'Admin' }, 'Stopped by Admin at 2026-10-02T12:03:00Z.'],
+    ['without a stopper', {}, 'Stopped at 2026-10-02T12:03:00Z.'],
+  ])('a stopped run\'s note gives its stop time, %s', (_, extra, expected) => {
+    const stopped = Object.assign({ state: 'stopped', stopTime: '2026-10-02T12:03:00Z', endTime: '2026-10-02T12:05:00Z' }, extra);
+    expect(comp.runStoppedNote(stopped)).toBe(expected + ' Unfinished items returned to the queue without counting as failures.');
+  });
+
+  test.each([
+    ['stopped', 'Stopped', ''],
+    ['stopping', 'Stopping', 'warning'],
+  ])('%s has its own label and color', (state, label, color) => {
+    expect(comp.stateLabel(state)).toBe(label);
+    expect(comp.stateColor(state)).toBe(color);
+  });
 });

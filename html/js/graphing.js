@@ -108,6 +108,26 @@ window.socGraphing = {
     return formatted + ' ' + (sizes[i] || '');
   },
 
+  formatBytesPerSecond(value) {
+    const k = 1024;
+    const sizes = [
+      this.getTranslation('bytePerSecB', 'B/s'),
+      this.getTranslation('bytePerSecKB', 'KB/s'),
+      this.getTranslation('bytePerSecMB', 'MB/s'),
+      this.getTranslation('bytePerSecGB', 'GB/s'),
+      this.getTranslation('bytePerSecTB', 'TB/s'),
+      this.getTranslation('bytePerSecPB', 'PB/s'),
+      this.getTranslation('bytePerSecEB', 'EB/s'),
+      this.getTranslation('bytePerSecZB', 'ZB/s'),
+      this.getTranslation('bytePerSecYB', 'YB/s')
+    ];
+    if (value === 0) return '0 ' + sizes[0];
+    // Idle disks average below 1 B/s on long ranges, which would give a negative index.
+    const i = Math.min(Math.max(Math.floor(Math.log(Math.abs(value)) / Math.log(k)), 0), sizes.length - 1);
+    const formatted = parseFloat((value / Math.pow(k, i)).toFixed(1));
+    return formatted + ' ' + sizes[i];
+  },
+
   formatBits(value) {
     const k = 1000;
     const sizes = [
@@ -176,6 +196,9 @@ window.socGraphing = {
     const self = window.socGraphing;
     if (units === 'byte' || units === 'bytes') {
       return self.formatBytes(value);
+    }
+    if (units === 'bytes_per_second') {
+      return self.formatBytesPerSecond(value);
     }
     if (units === 'bit' || units === 'bits') {
       return self.formatBits(value * 1000000);
@@ -285,6 +308,8 @@ window.socGraphing = {
   },
 
   setupPieChart(options, data, title, fontColor) {
+    const LEGEND_ROW_PADDING = 12; // puts the 12px legend rows on the 24px pitch WCAG 2.5.8 requires
+
     options.responsive = true;
     options.maintainAspectRatio = false;
     options.plugins = {
@@ -293,6 +318,7 @@ window.socGraphing = {
         position: 'left',
         labels: {
           color: fontColor,
+          padding: LEGEND_ROW_PADDING,
         },
       },
       title: {

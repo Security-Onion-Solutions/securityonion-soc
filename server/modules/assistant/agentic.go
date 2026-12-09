@@ -19,6 +19,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
+	"github.com/security-onion-solutions/securityonion-soc/server/modules/assistant/migrations"
 
 	"github.com/apex/log"
 )
@@ -84,10 +85,25 @@ func (ac *AssistantCoordinator) reloadAgentConfiguration(ctx context.Context) {
 		ac.SkillLibrary = newSkills
 	}
 
+	ac.holdSkills()
+
 	if newAgents != nil {
 		ac.applyBuiltinDefaults(newAgents)
 		ac.restoreMissingBuiltins(newAgents, newMapping)
 		ac.ensureEnabledOrchestrator(ctx, newAgents)
+
+		// Set once here, so nil never reaches buildToolConfig, where it offers every delegate.
+		for name, agent := range newAgents {
+			if agent.CanDelegateTo == nil {
+				logger.WithFields(log.Fields{
+					"agentName": name,
+					"setting":   ConfigSettingAgents,
+				}).Warn("agent has no canDelegateTo, so it delegates to no one; set it to the agents it may delegate to, or [] to confirm none")
+
+				agent.CanDelegateTo = []string{}
+				newAgents[name] = agent
+			}
+		}
 		ac.agents = newAgents
 		ac.agentMapping = newMapping
 	}
@@ -339,11 +355,12 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 		},
 		"Investigator": {
 			Name:          "Investigator",
-			AllowedSkills: []string{"Hunt", "Playbooks", "Respond"},
+			AllowedSkills: []string{"Hunt", "Playbooks", "Respond", "Notify"},
 			CanDelegateTo: []string{"DetectionEngineer"},
 			Prompt:        prompts["prompt_agent_investigator"],
 			Description: "Investigates alerts, explains events and records, and answers open questions about activity in event data. " +
 				"Also acknowledges alerts, escalates to cases, and looks up cases. " +
+				"Sends or reads notifications when the analyst asks; objectives must relay that request verbatim. " +
 				"Objectives must include all identifiers verbatim.",
 		},
 		"AlertTriage": {
@@ -357,7 +374,7 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 		},
 		"DetectionEngineer": {
 			Name:          "DetectionEngineer",
-			AllowedSkills: []string{"Detections", "Tuning", "Hunt"},
+			AllowedSkills: []string{"Detections", "ManageDetections", "Hunt"},
 			CanDelegateTo: []string{},
 			Prompt:        prompts["prompt_agent_engineer"],
 			Description: "Manages detections and their overrides. " +
@@ -389,20 +406,34 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 			Tools:            []string{"query_detections"},
 			AdditionalPrompt: prompts["prompt_skill_detections"],
 		},
-		"Tuning": {
-			Name:             "Tuning",
+		"ManageDetections": {
+			Name:             "ManageDetections",
 			Tools:            []string{"add_overrides", "create_detection", "toggle_detections", "update_detection_content", "update_overrides"},
-			AdditionalPrompt: prompts["prompt_skill_tuning"],
+			AdditionalPrompt: prompts["prompt_skill_manage_detections"],
 		},
 		"Reports": {
 			Name:             "Reports",
-			Tools:            []string{"query_reports", "update_custom_report"},
+			Tools:            []string{"query_reports"},
 			AdditionalPrompt: prompts["prompt_skill_reports"],
+		},
+		"ManageReports": {
+			Name:  "ManageReports",
+			Tools: []string{"update_custom_report"},
 		},
 		"Notify": {
 			Name:             "Notify",
-			Tools:            []string{"send_notification"},
+			Tools:            []string{"send_notification", "list_destinations", "query_notifications"},
 			AdditionalPrompt: prompts["prompt_skill_notify"],
+		},
+		"Schedules": {
+			Name:             "Schedules",
+			Tools:            []string{"list_schedules"},
+			AdditionalPrompt: prompts["prompt_skill_schedules"],
+		},
+		"ManageSchedules": {
+			Name:             "ManageSchedules",
+			Tools:            []string{"create_schedule"},
+			AdditionalPrompt: prompts["prompt_skill_manage_schedules"],
 		},
 		// The alert triage prompt says when to call it.
 		"Assess": {
@@ -618,8 +649,11 @@ var ErrSystemAgentImmutable = errors.New("ERROR_SYSTEM_AGENT_IMMUTABLE")
 var ErrAgentNotFound = errors.New("ERROR_AGENT_NOT_FOUND")
 
 // ErrNameConflict is returned when a rename targets a name already in use, which
-// would otherwise overwrite that entry.
+// would otherwise overwrite that entry, or a save uses a reserved name.
 var ErrNameConflict = errors.New("ERROR_NAME_CONFLICT")
+
+// ErrSkillMigrationPending refuses a save that would flag a skill the failed startup migration still has to migrate.
+var ErrSkillMigrationPending = errors.New("ERROR_SKILL_MIGRATION_PENDING")
 
 // SaveAgent writes a single agent into the assistant.agents setting, leaving every
 // other entry as stored. The read-modify-write happens here rather than in the
@@ -630,6 +664,15 @@ func (ac *AssistantCoordinator) SaveAgent(ctx context.Context, originalName stri
 	}
 
 	renamed := originalName != "" && originalName != agent.Name
+
+	ac.agentMu.RLock()
+	_, isBuiltin := ac.builtinAgents[agent.Name]
+	ac.agentMu.RUnlock()
+
+	// Missing means the built-in default on a system agent, but no one on a custom agent.
+	if agent.CanDelegateTo == nil && !isBuiltin {
+		agent.CanDelegateTo = []string{}
+	}
 
 	return ac.updateStoredAgents(ctx, func(agents []model.StoredAgent) ([]model.StoredAgent, error) {
 		if renamed && ac.agentNameTaken(agents, agent.Name) {
@@ -713,6 +756,24 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 		return errors.New("ERROR_SKILL_NAME_REQUIRED")
 	}
 
+	if skill.Name == migrations.LegacyTuningSkill {
+		return ErrNameConflict
+	}
+
+	ac.agentMu.RLock()
+	_, isBuiltin := ac.builtinSkills[skill.Name]
+	ac.agentMu.RUnlock()
+
+	if isBuiltin && ac.migrationFailed.Load() && slices.Contains(ac.heldSkills, skill.Name) {
+		return ErrSkillMigrationPending
+	}
+
+	saved := *skill
+	saved.IsSystem = isBuiltin
+	if isBuiltin {
+		saved.Tools = nil
+	}
+
 	renamed := originalName != "" && originalName != skill.Name
 
 	err := ac.updateStoredSkills(ctx, func(skills []model.StoredSkill) ([]model.StoredSkill, error) {
@@ -720,7 +781,7 @@ func (ac *AssistantCoordinator) SaveSkill(ctx context.Context, originalName stri
 			return nil, ErrNameConflict
 		}
 
-		return upsertByName(skills, originalName, *skill, func(s model.StoredSkill) string { return s.Name }), nil
+		return upsertByName(skills, originalName, saved, func(s model.StoredSkill) string { return s.Name }), nil
 	})
 	if err != nil || !renamed {
 		return err
@@ -835,6 +896,58 @@ func (ac *AssistantCoordinator) updateStoredSkills(ctx context.Context, mutate f
 	return ac.writeStoredSetting(ctx, ConfigSettingSkills, len(updated), func(i int) any { return updated[i] })
 }
 
+// runMigrations fails closed: unmigrated data could otherwise grant the new built-in skills.
+func (ac *AssistantCoordinator) runMigrations(ctx context.Context) {
+	held, err := migrations.Run(ctx, storedSettings{ac})
+	if err != nil {
+		log.FromContext(ctx).WithError(err).WithField("skillNames", held).Error("unable to migrate assistant configuration; these skills stay disabled until a restart migrates it")
+		ac.heldSkills = held
+		ac.migrationFailed.Store(true)
+
+		// Now too, since a reload that can't read settings keeps the current library.
+		ac.agentMu.Lock()
+		ac.holdSkills()
+		ac.agentMu.Unlock()
+	}
+}
+
+// holdSkills disables heldSkills after a failed migration; the caller holds agentMu.
+func (ac *AssistantCoordinator) holdSkills() {
+	if !ac.migrationFailed.Load() {
+		return
+	}
+
+	for _, name := range ac.heldSkills {
+		if skill, ok := ac.SkillLibrary[name]; ok {
+			skill.Enabled = false
+			ac.SkillLibrary[name] = skill
+		}
+	}
+}
+
+// storedSettings gives the migrations package the coordinator's locked config reads and writes.
+type storedSettings struct{ ac *AssistantCoordinator }
+
+func (s storedSettings) ReadSkills(ctx context.Context) ([]model.StoredSkill, error) {
+	var skills []model.StoredSkill
+	err := s.ac.readStoredSetting(ctx, ConfigSettingSkills, &skills)
+	return skills, err
+}
+
+func (s storedSettings) ReadAgents(ctx context.Context) ([]model.StoredAgent, error) {
+	var agents []model.StoredAgent
+	err := s.ac.readStoredSetting(ctx, ConfigSettingAgents, &agents)
+	return agents, err
+}
+
+func (s storedSettings) UpdateSkills(ctx context.Context, mutate func([]model.StoredSkill) []model.StoredSkill) error {
+	return s.ac.updateStoredSkills(ctx, func(skills []model.StoredSkill) ([]model.StoredSkill, error) { return mutate(skills), nil })
+}
+
+func (s storedSettings) UpdateAgents(ctx context.Context, mutate func([]model.StoredAgent) []model.StoredAgent) error {
+	return s.ac.updateStoredAgents(ctx, func(agents []model.StoredAgent) ([]model.StoredAgent, error) { return mutate(agents), nil })
+}
+
 // readStoredSetting decodes a setting's current value into out, accepting both
 // encodings the setting may hold: newline-delimited objects or a JSON array. An
 // absent or empty setting leaves out empty.
@@ -843,7 +956,14 @@ func (ac *AssistantCoordinator) readStoredSetting(ctx context.Context, settingID
 		return ErrConfigstoreUnavailable
 	}
 
-	settings, err := ac.srv.Configstore.GetSettings(ctx, true)
+	// Strict, so a write never builds on settings missing the stored entries.
+	var settings []*model.Setting
+	var err error
+	if strict, ok := ac.srv.Configstore.(server.StrictSettingsReader); ok {
+		settings, err = strict.GetSettingsStrict(ctx, true)
+	} else {
+		settings, err = ac.srv.Configstore.GetSettings(ctx, true)
+	}
 	if err != nil {
 		return err
 	}

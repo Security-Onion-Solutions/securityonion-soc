@@ -39,6 +39,9 @@
   --so-font-size-label: 0.85rem;   /* labels, field names, menu items */
   --so-font-size-hint:  0.875rem;  /* login subtitle, hint text */
   --so-font-size-th:    0.75rem;   /* table column headers */
+
+  /* Pointer Targets */
+  --so-target-size-min: 24px;      /* WCAG 2.5.8 minimum */
 }
 
 body {
@@ -137,7 +140,8 @@ html, body, * {
 }
 
 .toolbar-col {
-  flex: 1 1 auto;
+  /* not auto: Vuetify's auto-grow textarea sizes to its full query, which would push the time controls to a new row */
+  flex: 1 1 300px;
   min-width: 0;
 }
 
@@ -194,6 +198,11 @@ html, body, * {
 .v-application a.so-stat-pill {
   color: inherit;
   text-decoration: none;
+}
+
+/* Inset, so the outline doesn't shift the pill's layout. */
+.so-stat-pill-fault {
+  box-shadow: inset 0 0 0 2px rgba(var(--v-theme-warning));
 }
 
 .so-stat-text {
@@ -1020,6 +1029,34 @@ html, body, * {
   border-radius: 0.5rem !important;
 }
 
+/* ============================================================
+   Pointer Targets — minimum size
+   ============================================================ */
+
+.v-btn {
+  min-height: var(--so-target-size-min);
+}
+
+.v-btn--icon {
+  min-width: var(--so-target-size-min);
+}
+
+.v-icon--clickable {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: var(--so-target-size-min);
+  min-height: var(--so-target-size-min);
+}
+
+.v-chip__close {
+  justify-content: center;
+  min-width: var(--so-target-size-min);
+  min-height: var(--so-target-size-min);
+  max-width: none;
+  max-height: none;
+}
+
 .appliance-image {
   max-width: 100%;
   height: auto;
@@ -1166,6 +1203,7 @@ dfn {
   color: rgb(var(--v-theme-text)) !important;
   border: 1px solid rgba(var(--v-theme-text), 0.12) !important;
   border-radius: var(--so-radius-field) !important;
+  min-height: var(--so-target-size-min);
 }
 
 .daterangepicker .calendar-table .next span,

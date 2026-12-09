@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"reflect"
@@ -26,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/security-onion-solutions/securityonion-soc/execpool"
+	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
@@ -51,15 +53,19 @@ var protocols = map[string]ProtocolRegistration{}
 
 var (
 	ErrToolNotFound       = errors.New("ERROR_ASSISTANT_TOOL_NOT_FOUND")
+	ErrToolNotGranted     = errors.New("ERROR_ASSISTANT_TOOL_NOT_GRANTED")
 	ErrRequestTooLarge    = errors.New("ERROR_ASSISTANT_REQUEST_TOO_LARGE")
 	ErrInvalidModel       = errors.New("ERROR_ASSISTANT_INVALID_MODEL")
 	ErrInvalidAgent       = errors.New("ERROR_ASSISTANT_INVALID_AGENT")
 	ErrNoDatabase         = errors.New("no database configured")
+	ErrNoLicenseKey       = errors.New("no license key")
 	ErrInvalidMemory      = errors.New("ERROR_MEMORY_TEXT_REQUIRED")
 	ErrMemoryNotFound     = database.ErrMemoryNotFound
 	ErrUnauthorizedMemory = errors.New("ERROR_MEMORY_UNAUTHORIZED")
 	// Another driver already holds the session a headless run was asked to create.
 	ErrAgentSessionBusy = errors.New("ERROR_AGENT_SESSION_BUSY")
+	// A delegated sub-agent failed without a code of its own.
+	ErrDelegationFailed = errors.New("ERROR_ASSISTANT_DELEGATION_FAILED")
 	// The model stopped sending for longer than agentStreamIdleTimeout.
 	ErrAgentTurnStalled = errors.New("ERROR_AGENT_TURN_STALLED")
 	// The model turn ran longer than automationTurnTimeout, streaming or not.
@@ -192,7 +198,7 @@ var embeddedSystemPrompt []byte
 
 type AssistantCoordinator struct {
 	srv       *server.Server
-	isRunning bool
+	isRunning atomic.Bool
 
 	FunctionLibrary       map[string]Tool
 	SkillLibrary          map[string]model.Skill
@@ -203,7 +209,7 @@ type AssistantCoordinator struct {
 
 	// automationRunMu guards the AutomationRun cancels. An entry exists only while a run is executing.
 	automationRunMu sync.Mutex
-	automationRuns  map[string]context.CancelCauseFunc
+	automationRuns  map[string]*registeredAutomationRun
 
 	// Hot-reloadable; nanoseconds, like the other atomic scalars. The Init value is what a
 	// removed setting falls back to.
@@ -254,6 +260,14 @@ type AssistantCoordinator struct {
 	// saves merge instead of overwriting each other.
 	configWriteMu sync.Mutex
 
+	// Set when the startup migrations fail; every reload then disables heldSkills, which
+	// unmigrated data could grant. heldSkills is written once, before migrationFailed.
+	migrationFailed atomic.Bool
+	heldSkills      []string
+
+	// Set when Start returns early, before stored agents and skills could load.
+	startFailed atomic.Bool
+
 	systemPrompt         string
 	systemPromptAddendum string
 
@@ -296,6 +310,10 @@ type AssistantCoordinator struct {
 	// terminateReembed interrupts it at the next batch boundary.
 	reembedding      bool
 	terminateReembed context.CancelCauseFunc
+	// Set when startReembed skipped a pass for want of a license; resumed when the license activates.
+	reembedDeferred bool
+	// Unregisters the licensing hook that resumes a deferred re-embed.
+	stopLicenseHook func()
 	// Interrupts the scan pass currently running, if any; nil between passes.
 	terminateMemoryScan context.CancelCauseFunc
 	// Embed model selector the last pass verified the store against; empty until
@@ -338,6 +356,26 @@ type memorySettings struct {
 	memoryPersona          string
 	reconcilePersona       string
 	dontScanBefore         string
+}
+
+// oaiLicenseGate logs a worker's OAI license changes once rather than every tick.
+type oaiLicenseGate struct {
+	unlicensed bool
+}
+
+func (g *oaiLicenseGate) allows(logger log.Interface, work string) bool {
+	licensed := licensing.IsEnabled(licensing.FEAT_OAI)
+
+	switch {
+	case !licensed && !g.unlicensed:
+		logger.Warn("no active license with OAI enabled; " + work + " will not start")
+	case licensed && g.unlicensed:
+		logger.Info("active license with OAI enabled; " + work + " will start")
+	}
+
+	g.unlicensed = !licensed
+
+	return licensed
 }
 
 func (ac *AssistantCoordinator) memorySnapshot() memorySettings {
@@ -447,7 +485,11 @@ func (ac *AssistantCoordinator) PrerequisiteModules() []string {
 
 func (ac *AssistantCoordinator) Init(config module.ModuleConfig) (err error) {
 	ac.srv.AssistantManager = ac
-	ac.FunctionLibrary = knownTools
+	toolsCfg, _ := config["tools"].(map[string]any)
+	queryNotificationsCfg, _ := toolsCfg["queryNotifications"].(map[string]any)
+	queryNotifications := newQueryNotificationsTool(queryNotificationsCfg)
+	ac.FunctionLibrary = maps.Clone(knownTools)
+	ac.FunctionLibrary[queryNotifications.GetName()] = queryNotifications
 	ac.AutomationKindLibrary = knownAutomationKinds
 	ac.DelegationLibrary = map[string]Tool{}
 
@@ -574,8 +616,7 @@ func (ac *AssistantCoordinator) Init(config module.ModuleConfig) (err error) {
 
 	ac.getPrompt()
 
-	toolsCfg, ok := config["tools"].(map[string]any)
-	if ok {
+	if toolsCfg != nil {
 		ac.filterEventFields = module.GetStringArrayDefault(toolsCfg, "filterEventFields", DEFAULT_FILTER_EVENT_FIELDS)
 	}
 
@@ -627,6 +668,16 @@ func (ac *AssistantCoordinator) loadAdapters(config module.ModuleConfig) {
 			}
 
 			adapt, err := reg.New(ac.srv.Context, ac.srv, adapterEntry)
+			if errors.Is(err, ErrNoLicenseKey) {
+				// Every unlicensed grid logs this, so no WithError: so-log-check fails a grid on any line containing "error".
+				logger.WithFields(log.Fields{
+					"adapter":  name,
+					"protocol": protocol,
+				}).Warn("no license key; skipping assistant adapter that requires one")
+
+				continue
+			}
+
 			if err != nil {
 				logger.WithError(err).WithFields(log.Fields{
 					"adapter":  name,
@@ -855,12 +906,13 @@ func (ac *AssistantCoordinator) getPrompt() {
 }
 
 func (ac *AssistantCoordinator) Start() error {
-	ac.isRunning = true
+	ac.isRunning.Store(true)
 
 	if ac.srv != nil && ac.srv.DB != nil {
 		store, err := database.New(ac.srv.Context, ac.srv.DB)
 		if err != nil {
 			log.WithError(err).Error("assistant: database init failed")
+			ac.startFailed.Store(true)
 			return err
 		}
 		ac.store = store
@@ -879,6 +931,11 @@ func (ac *AssistantCoordinator) Start() error {
 		return nil
 	}
 
+	// Before the callbacks, so a migration's first write can't reload half-migrated data.
+	if ac.isAgentic && ac.srv.Configstore != nil {
+		ac.runMigrations(ac.srv.Context)
+	}
+
 	ac.registerConfigCallbacks()
 
 	ac.sweepOrphanedAutomationWork(ac.srv.Context)
@@ -886,6 +943,9 @@ func (ac *AssistantCoordinator) Start() error {
 	if ac.isAgentic {
 		ac.reloadAgentConfiguration(ac.srv.Context)
 	}
+
+	// Before the first reload, so an activation right after it defers a re-embed still resumes it.
+	ac.stopLicenseHook = licensing.OnActivated(func() { ac.resumeDeferredReembed(ac.srv.Context) })
 
 	ac.reloadMemoryConfiguration(ac.srv.Context)
 
@@ -1019,14 +1079,20 @@ func (ac *AssistantCoordinator) OnConfigSettingUpdated(ctx context.Context, sett
 }
 
 func (ac *AssistantCoordinator) Stop() error {
-	ac.isRunning = false
+	ac.isRunning.Store(false)
 
 	ac.applyScannerState(false)
+
+	if ac.stopLicenseHook != nil {
+		ac.stopLicenseHook()
+	}
 
 	ac.memoryWorkerMu.Lock()
 	if ac.terminateReembed != nil {
 		ac.terminateReembed(errors.New("assistant stopped"))
 	}
+	// A hook already running when it was unregistered must not start a pass.
+	ac.reembedDeferred = false
 	ac.memoryWorkerMu.Unlock()
 
 	// A zero-value coordinator (used by some tests) has nothing to stop.
@@ -1048,7 +1114,18 @@ func (ac *AssistantCoordinator) Stop() error {
 }
 
 func (ac *AssistantCoordinator) IsRunning() bool {
-	return ac.isRunning
+	return ac.isRunning.Load()
+}
+
+func (ac *AssistantCoordinator) Status() string {
+	switch {
+	case !ac.IsRunning():
+		return model.AssistantStatusUnknown
+	case ac.startFailed.Load(), ac.migrationFailed.Load():
+		return model.AssistantStatusFault
+	}
+
+	return model.AssistantStatusOk
 }
 
 // splitModelAdapter splits an "id@adapter" selector; hasAdapter reports
@@ -1390,7 +1467,7 @@ func (ac *AssistantCoordinator) Send(ctx context.Context, aiModel string, messag
 			for _, content := range responses[i].ContentBlocks {
 				if content.Type == "tool_use" {
 					// Execute the tool and add result back to conversation
-					result, err := ac.ExecuteTool(ctx, content.Name, &model.ToolRequest{Params: content.Input, Model: aiModel})
+					result, err := ac.ExecuteTool(ctx, aiModel, content.Name, &model.ToolRequest{Params: content.Input, Model: aiModel})
 					if err != nil {
 						logger.WithError(err).WithField("toolName", content.Name).Error("failed to execute tool")
 						continue
@@ -1472,13 +1549,15 @@ func (ac *AssistantCoordinator) SendStream(ctx context.Context, aiModel string, 
 	return res, aux, nil
 }
 
-func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
+// ExecuteTool refuses a tool that selector, the session's agent or model, isn't offered.
+func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, selector string, toolName string, toolReq *model.ToolRequest) (*model.ToolResponse, error) {
 	logger := log.FromContext(ctx).WithFields(log.Fields{
 		"toolName":  toolName,
-		"toolUseId": uuid.New().String(),
+		"toolUseId": toolReq.ToolUseId,
 	})
 
 	tool, ok := ac.FunctionLibrary[toolName]
+	isDelegate := false
 	if !ok {
 		ac.agentMu.RLock()
 		tool, ok = ac.DelegationLibrary[toolName]
@@ -1487,6 +1566,18 @@ func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string
 			logger.Error("tool not found")
 			return nil, ErrToolNotFound
 		}
+		isDelegate = true
+	}
+
+	if !ac.toolGranted(selector, tool, isDelegate) {
+		logger.WithField("toolSelector", selector).Warn("refusing a tool the session's agent was not granted")
+		return nil, ErrToolNotGranted
+	}
+
+	// A tool with no required inputs may be called with none.
+	schema := tool.GetSchema().Json
+	if len(bytes.TrimSpace(toolReq.Params)) == 0 && (schema == nil || len(schema.Required) == 0) {
+		toolReq.Params = json.RawMessage("{}")
 	}
 
 	assistantCtx := modcontext.WriteIsAssistant(ctx, true)
@@ -1494,7 +1585,8 @@ func (ac *AssistantCoordinator) ExecuteTool(ctx context.Context, toolName string
 
 	userID := ctx.Value(web.ContextKeyRequestorId).(string)
 	logger.WithFields(log.Fields{
-		"userId": userID,
+		"userId":         userID,
+		"toolParameters": string(toolReq.Params),
 	}).Info("executing tool for assistant")
 
 	result, err := tool.Execute(assistantCtx, ac.srv, toolReq)
@@ -1597,13 +1689,13 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 	// continuation, then released before the delegation-resolution loop below (which
 	// re-acquires this or an ancestor session's lock via resolveDelegationSync's
 	// waitForLock continuation).
-	sess, history, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
+	sess, history, aiModel, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
 	if err != nil {
 		return nil, err
 	}
 	defer releaseLock()
 
-	result, toolErr := ac.ExecuteTool(ctx, toolName, toolReq)
+	result, toolErr := ac.ExecuteTool(ctx, aiModel, toolName, toolReq)
 	if toolErr != nil {
 		logger.WithError(toolErr).Error("unable to execute tool")
 	}
@@ -1624,7 +1716,7 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 		// delegating session's delegate tool_use with a notice and resume it
 		// instead of nesting another sub-agent (under the lock we already hold).
 		if refusal := ac.delegationDepthRefusal(ctx, toolReq); refusal != nil {
-			response, err = ac.continueWithToolResultSync(ctx, sess, toolReq.SessionId, modelForSession(sess, toolReq.Model), refusal, history, lockHeld)
+			response, err = ac.continueWithToolResultSync(ctx, sess, toolReq.SessionId, aiModel, refusal, history, lockHeld)
 		} else {
 			// Release before startDelegationSync: the chaining loop below folds the
 			// child's result back into this session via a waitForLock continuation,
@@ -1636,8 +1728,6 @@ func (ac *AssistantCoordinator) ToolInSession(ctx context.Context, toolReq *mode
 		// A tool error (nil result, non-nil error) is wrapped as an error tool_result
 		// so the conversation can continue.
 		toolMsg := buildToolResultMessage(toolReq.ToolUseId, result, toolErr)
-		// Continue on the session's own model rather than the client-supplied model.
-		aiModel := modelForSession(sess, toolReq.Model)
 		response, err = ac.continueWithToolResultSync(ctx, sess, toolReq.SessionId, aiModel, toolMsg, history, lockHeld)
 	}
 	if err != nil {
@@ -1832,38 +1922,60 @@ func normalizeJSON(raw json.RawMessage) (v any, ok bool) {
 // exactly the tool the assistant asked to run (same name, same params). The caller
 // holds the session turn lock, so the decision can't race a concurrent resolution.
 // On success it returns the validated history -- which contains the request's
-// tool_use -- so the turn's continuation doesn't have to load it again.
-func (ac *AssistantCoordinator) validateToolRequest(ctx context.Context, sess *model.AssistantSession, toolReq *model.ToolRequest, toolName string) ([]*model.Message, error) {
+// tool_use -- so the turn's continuation doesn't have to load it again, and the
+// model of the turn that requested the tool.
+func (ac *AssistantCoordinator) validateToolRequest(ctx context.Context, sess *model.AssistantSession, toolReq *model.ToolRequest, toolName string) ([]*model.Message, string, error) {
 	if sess == nil {
-		return nil, server.ErrToolUseNotFound
+		return nil, "", server.ErrToolUseNotFound
 	}
 
-	messages, err := ac.loadSessionHistory(ctx, sess)
+	stored, err := ac.srv.Assistantstore.GetChatHistory(ctx, sess)
 	if err != nil {
-		return nil, err
+		log.FromContext(ctx).WithError(err).Error("unable to get chat history")
+		return nil, "", err
 	}
 
 	// The assistant turn carrying the tool_use is persisted asynchronously after it
 	// streams, so a fast approval (routine for sub-agent tools) can arrive before it
 	// lands. Poll with the same bounded backoff the continuation path uses before
 	// concluding the tool_use doesn't exist.
-	messages, found := ac.awaitToolUseTurn(ctx, sess, toolReq.ToolUseId, messages)
+	messages, reloaded, found := ac.awaitToolUseTurn(ctx, sess, toolReq.ToolUseId, HistoryToContext(stored))
 	if !found {
-		return nil, server.ErrToolUseNotFound
+		return nil, "", server.ErrToolUseNotFound
+	}
+	if reloaded != nil {
+		stored = reloaded
 	}
 
 	// Already-resolved is checked before name/params so a genuine retry of a
 	// completed request (identical payload) gets the more accurate error.
 	if toolResultInHistory(messages, toolReq.ToolUseId) {
-		return nil, server.ErrToolAlreadyResolved
+		return nil, "", server.ErrToolAlreadyResolved
 	}
 
 	toolUse := findToolUse(messages, toolReq.ToolUseId)
 	if toolUse.Name != toolName || !jsonEqual(toolReq.Params, toolUse.Input) {
-		return nil, server.ErrToolRequestMismatch
+		return nil, "", server.ErrToolRequestMismatch
 	}
 
-	return messages, nil
+	aiModel := toolUseModel(stored, toolReq.ToolUseId)
+	if aiModel == "" {
+		aiModel = modelForSession(sess, toolReq.Model)
+	}
+
+	return messages, aiModel, nil
+}
+
+// toolUseModel returns the model whose turn requested the tool, since the user
+// may switch agents mid-session; empty for legacy turns saved without one.
+func toolUseModel(history []*model.StoredMessage, toolUseId string) string {
+	for i := len(history) - 1; i >= 0; i-- {
+		msg := history[i]
+		if !msg.IsPartial() && toolUseInHistory([]*model.Message{msg.Message}, toolUseId) {
+			return msg.Model
+		}
+	}
+	return ""
 }
 
 // beginClientToolTurn is the shared prologue for a fresh client tool request
@@ -1872,11 +1984,12 @@ func (ac *AssistantCoordinator) validateToolRequest(ctx context.Context, sess *m
 // ErrToolTurnBusy (409) BEFORE the tool runs, so a retry of a busy request never
 // re-executes a (possibly non-idempotent) tool -- then loads the session record
 // and validates the request under the held lock. On success the caller owns the
-// idempotent release func and receives the session together with the validated
-// history. On error the lock has already been released.
-func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq *model.ToolRequest, toolName string) (*model.AssistantSession, []*model.Message, func(), error) {
+// idempotent release func and receives the session, the validated history, and
+// the model of the turn that requested the tool. On error the lock has already
+// been released.
+func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq *model.ToolRequest, toolName string) (*model.AssistantSession, []*model.Message, string, func(), error) {
 	if !ac.sessionLocks.tryLock(toolReq.SessionId) {
-		return nil, nil, nil, server.ErrToolTurnBusy
+		return nil, nil, "", nil, server.ErrToolTurnBusy
 	}
 
 	released := false
@@ -1888,13 +2001,13 @@ func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq
 	}
 
 	sess := ac.loadTurnSession(ctx, toolReq.SessionId)
-	messages, err := ac.validateToolRequest(ctx, sess, toolReq, toolName)
+	messages, aiModel, err := ac.validateToolRequest(ctx, sess, toolReq, toolName)
 	if err != nil {
 		release()
-		return nil, nil, nil, err
+		return nil, nil, "", nil, err
 	}
 
-	return sess, messages, release, nil
+	return sess, messages, aiModel, release, nil
 }
 
 // awaitToolUseTurn ensures the assistant turn that requested toolUseId is present
@@ -1906,31 +2019,35 @@ func (ac *AssistantCoordinator) beginClientToolTurn(ctx context.Context, toolReq
 // breaks, so a sub-agent tool's continuation routinely arrives first. Without its
 // own tool_use in history, allToolUsesResolved would vacuously pass and we would
 // SendStream an orphaned tool_result that the model API rejects. Reload with a short
-// bounded backoff until the turn lands; return the freshest history and whether the
-// tool_use was found. A nil session yields the input unchanged.
-func (ac *AssistantCoordinator) awaitToolUseTurn(ctx context.Context, sess *model.AssistantSession, toolUseId string, messages []*model.Message) ([]*model.Message, bool) {
+// bounded backoff until the turn lands; return the freshest history, the stored
+// history it was reloaded from (nil when not reloaded), and whether the tool_use
+// was found. A nil session yields the input unchanged.
+func (ac *AssistantCoordinator) awaitToolUseTurn(ctx context.Context, sess *model.AssistantSession, toolUseId string, messages []*model.Message) ([]*model.Message, []*model.StoredMessage, bool) {
 	if toolUseInHistory(messages, toolUseId) {
-		return messages, true
+		return messages, nil, true
 	}
 	if sess == nil {
-		return messages, false
+		return messages, nil, false
 	}
+	var stored []*model.StoredMessage
 	for attempt := 0; attempt < ac.toolUseTurnAttempts; attempt++ {
 		select {
 		case <-ctx.Done():
-			return messages, toolUseInHistory(messages, toolUseId)
+			return messages, stored, toolUseInHistory(messages, toolUseId)
 		case <-time.After(ac.toolUseTurnDelay):
 		}
-		reloaded, err := ac.loadSessionHistory(ctx, sess)
+		reloaded, err := ac.srv.Assistantstore.GetChatHistory(ctx, sess)
 		if err != nil {
+			log.FromContext(ctx).WithError(err).Error("unable to get chat history")
 			continue
 		}
-		messages = reloaded
+		stored = reloaded
+		messages = HistoryToContext(stored)
 		if toolUseInHistory(messages, toolUseId) {
-			return messages, true
+			return messages, stored, true
 		}
 	}
-	return messages, false
+	return messages, stored, false
 }
 
 // continueWithToolResultSync is the non-streaming twin of continueWithToolResult.
@@ -1976,7 +2093,7 @@ func (ac *AssistantCoordinator) continueWithToolResultSync(ctx context.Context, 
 	// continueWithToolResult) before deciding, so we never send an orphaned result.
 	turnPresent := true
 	if tr := firstToolResult(toolMsg); tr != nil {
-		messages, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
+		messages, _, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
 	}
 
 	messages, saveResult := ac.prepareToolResultPersist(ctx, messages, toolMsg, sessionId, aiModel)
@@ -2049,7 +2166,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 	// across execution and the continuation; on a dispatched turn it is handed to
 	// the turn's finalize so it stays held until the handler persists the assistant
 	// turn, then released.
-	sess, history, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
+	sess, history, aiModel, releaseLock, err := ac.beginClientToolTurn(ctx, toolReq, toolName)
 	if err != nil {
 		return nil, err
 	}
@@ -2079,7 +2196,6 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 	// declined, then resume the assistant exactly as a normal tool result would.
 	if toolReq.Rejected {
 		toolMsg := buildRejectionResultMessage(toolReq.ToolUseId)
-		aiModel := modelForSession(sess, toolReq.Model)
 
 		turn, err := ac.continueWithToolResult(ctx, sess, toolReq.SessionId, aiModel, toolMsg, history, lockHeld)
 		if err == nil && turn != nil && len(toolMsg.ContentBlocks) > 0 {
@@ -2089,7 +2205,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 		return handOff(turn, err)
 	}
 
-	result, toolErr := ac.ExecuteTool(ctx, toolName, toolReq)
+	result, toolErr := ac.ExecuteTool(ctx, aiModel, toolName, toolReq)
 	if toolErr != nil {
 		logger.WithError(toolErr).Error("unable to execute tool")
 	}
@@ -2103,7 +2219,7 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 			// delegating session's delegate tool_use with a notice and resume it
 			// instead of nesting another sub-agent (under the lock we already hold).
 			if refusal := ac.delegationDepthRefusal(ctx, toolReq); refusal != nil {
-				return handOff(ac.continueWithToolResult(ctx, sess, toolReq.SessionId, modelForSession(sess, toolReq.Model), refusal, history, lockHeld))
+				return handOff(ac.continueWithToolResult(ctx, sess, toolReq.SessionId, aiModel, refusal, history, lockHeld))
 			}
 			// Release before startDelegation: it operates on the child session and its
 			// failure path folds an error back into THIS session via a waitForLock
@@ -2115,10 +2231,6 @@ func (ac *AssistantCoordinator) ToolStreamInSession(ctx context.Context, toolReq
 	}
 
 	toolMsg := buildToolResultMessage(toolReq.ToolUseId, result, toolErr)
-
-	// Resume on the session's own model, not the client-supplied model, so the
-	// right agent/prompt continues the turn.
-	aiModel := modelForSession(sess, toolReq.Model)
 
 	turn, err = ac.continueWithToolResult(ctx, sess, toolReq.SessionId, aiModel, toolMsg, history, lockHeld)
 	if err == nil && turn != nil && len(toolMsg.ContentBlocks) > 0 {
@@ -2289,7 +2401,7 @@ func (ac *AssistantCoordinator) continueWithToolResult(ctx context.Context, sess
 	// preloaded history already contains the tool_use, so this is a no-op check.)
 	turnPresent := true
 	if tr := firstToolResult(toolMsg); tr != nil {
-		messages, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
+		messages, _, turnPresent = ac.awaitToolUseTurn(ctx, sess, tr.ToolUseId, messages)
 	}
 
 	messages, saveResult := ac.prepareToolResultPersist(ctx, messages, toolMsg, sessionId, aiModel)
@@ -2603,7 +2715,7 @@ func (ac *AssistantCoordinator) startDelegation(ctx context.Context, toolReq *mo
 // of the tool_result SSE event), updating the delegate card to "error" live as well
 // as in storage. No delegation_start was emitted, so no resolved marker is needed.
 func (ac *AssistantCoordinator) resolveFailedDelegation(ctx context.Context, toolReq *model.ToolRequest, cause error) (*model.StreamedTurn, error) {
-	toolMsg := buildToolResultMessage(toolReq.ToolUseId, nil, fmt.Errorf("the delegated sub-agent could not be started: %w", cause))
+	toolMsg := buildToolResultMessage(toolReq.ToolUseId, nil, delegationFailure(cause))
 
 	parentSess := ac.loadTurnSession(ctx, toolReq.SessionId)
 	parentModel := modelForSession(parentSess, toolReq.Model)
@@ -2905,8 +3017,10 @@ func buildToolResultMessage(toolUseId string, result *model.ToolResponse, toolEr
 			ToolUseId: toolUseId,
 			Status:    "error",
 			IsError:   true,
+			// The result is stored, shown to users, and sent to the model provider, so it gets
+			// only the error code; the caller logs the full error.
 			Content: []model.ToolResultContent{
-				{Text: toolErr.Error()},
+				{Text: web.ConvertErrorToSafeString(toolErr)},
 			},
 		}
 	} else {
@@ -2936,12 +3050,62 @@ func buildToolResultMessage(toolUseId string, result *model.ToolResponse, toolEr
 	}
 }
 
+// Unknown and disabled skills grant nothing.
+func grantedTools(agent *model.Agent, skills map[string]model.Skill) map[string]struct{} {
+	granted := map[string]struct{}{}
+	for _, name := range agent.AllowedSkills {
+		skill, ok := skills[name]
+		if !ok || !skill.Enabled {
+			continue
+		}
+
+		for _, tool := range skill.Tools {
+			granted[tool] = struct{}{}
+		}
+	}
+
+	return granted
+}
+
+// toolGranted must match what buildToolConfig offers, so nothing unoffered runs.
+func (ac *AssistantCoordinator) toolGranted(selector string, tool Tool, isDelegate bool) bool {
+	if !ac.isAgentic {
+		return true
+	}
+
+	ac.agentMu.RLock()
+	defer ac.agentMu.RUnlock()
+
+	agent, isAgent := ac.agents[selector]
+	if !isAgent {
+		// A plain model is offered no delegates; a deleted agent's session matches no model.
+		return !isDelegate && ac.resolveModel(selector) != nil
+	}
+
+	if !agent.Enabled {
+		return false
+	}
+
+	if isDelegate {
+		for _, target := range agent.CanDelegateTo {
+			if delegate, ok := ac.DelegationLibrary[target]; ok && delegate.GetName() == tool.GetName() {
+				return true
+			}
+		}
+
+		return false
+	}
+
+	_, ok := grantedTools(&agent, ac.SkillLibrary)[tool.GetName()]
+
+	return ok
+}
+
 func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatRequest, agent *model.Agent) (err error) {
 	logger := log.FromContext(ctx)
 
 	req.System = agent.EffectivePrompt()
 
-	allowedTools := map[string]struct{}{}
 	seenSkills := map[string]struct{}{}
 	prompts := make([]string, 0, len(agent.AllowedSkills)+1)
 
@@ -2981,10 +3145,6 @@ func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatR
 		if guidance := skill.EffectiveGuidance(); guidance != "" {
 			prompts = append(prompts, guidance)
 		}
-
-		for _, tool := range skill.Tools {
-			allowedTools[tool] = struct{}{}
-		}
 	}
 
 	if ac.systemPromptAddendum != "" {
@@ -2993,6 +3153,7 @@ func (ac *AssistantCoordinator) setupAgent(ctx context.Context, req *model.ChatR
 
 	req.SystemAppend = strings.Join(prompts, "\n\n")
 
+	allowedTools := grantedTools(agent, ac.SkillLibrary)
 	tools := make([]string, 0, len(allowedTools))
 	for tool := range allowedTools {
 		tools = append(tools, tool)

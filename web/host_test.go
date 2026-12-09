@@ -9,6 +9,7 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -87,6 +88,12 @@ func TestGetSourceIp(tester *testing.T) {
 func TestConvertErrorToSafeString(tester *testing.T) {
 	assert.Equal(tester, "ERROR_FOO", ConvertErrorToSafeString(errors.New("ERROR_FOO")))
 	assert.Equal(tester, GENERIC_ERROR_MESSAGE, ConvertErrorToSafeString(errors.New("ERROR2_FOO")))
+	assert.Equal(tester, GENERIC_ERROR_MESSAGE, ConvertErrorToSafeString(errors.New("dial tcp 10.0.0.5:9200: connection refused")))
+	assert.Equal(tester, "ERROR_FOO_2", ConvertErrorToSafeString(errors.New("ERROR_FOO_2: index so-case is read-only")))
+	assert.Equal(tester, "ERROR_FOO", ConvertErrorToSafeString(fmt.Errorf("%w %d", errors.New("ERROR_FOO"), 3)))
+	assert.Equal(tester, "ERROR_RULE_INVALID__CORRELATION", ConvertErrorToSafeString(errors.New("ERROR_RULE_INVALID__CORRELATION: document 2 is invalid")))
+	assert.Equal(tester, "ERROR_MALFORMED_YAML", ConvertErrorToSafeString(errors.New("ERROR_MALFORMED_YAML -> yaml: line 1")))
+	assert.Equal(tester, "ERROR_PERMISSION_DENIED", ConvertErrorToSafeString(fmt.Errorf("search failed: %w", model.NewUnauthorized("bob", "read", "events"))))
 }
 
 type DummyPreprocessor struct {

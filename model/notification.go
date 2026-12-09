@@ -51,7 +51,33 @@ const (
 	AttachmentModeBoth   = "both"
 
 	DefaultDestinationSOCBell = "soc-bell"
+
+	NotificationAudienceEveryone = "everyone"
+	NotificationAudienceYou      = "you"
+	NotificationAudienceOthers   = "others"
+
+	// Any other filter, including empty, means active: read or unread, but not dismissed.
+	NotificationFilterUnread    = "unread"
+	NotificationFilterDismissed = "dismissed"
+	NotificationFilterAll       = "all"
+
+	// Link labels the server sets; SOC shows them localized.
+	NotificationLinkView            = "view"
+	NotificationLinkDownload        = "download"
+	NotificationLinkAiInvestigation = "aiInvestigation"
+	NotificationLinkOpenInOnionAi   = "openInOnionAi"
+	NotificationLinkGrid            = "grid"
 )
+
+// NotificationLinkOutbound maps each server link label to the label that destinations outside
+// SOC show instead, since they can't localize it. Older SOC notifications store these labels.
+var NotificationLinkOutbound = map[string]string{
+	NotificationLinkView:            "🌐",
+	NotificationLinkDownload:        "⬇",
+	NotificationLinkAiInvestigation: "🔔",
+	NotificationLinkOpenInOnionAi:   "💬",
+	NotificationLinkGrid:            "SOC",
+}
 
 // DefaultDestinationSOCBellConfig returns the default DestinationConfig for the built-in SOC Notification Bell.
 // The Name field is left empty so the client side can determine the localized display name.
@@ -235,6 +261,8 @@ type NotificationRecord struct {
 	DismissedAt *time.Time `json:"dismissedAt,omitempty" example:"2026-08-17T12:10:00Z"`
 	// Optional recipient user IDs targeted to receive this notification.
 	Recipients []string `json:"recipients,omitempty" example:"user-1,user-2"`
+	// Who the notification was sent to, relative to the requestor: everyone, you, or others.
+	Audience string `json:"-"`
 }
 
 // @Description NotificationAuditEntry represents a user view or dismissal audit state record.

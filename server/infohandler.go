@@ -104,6 +104,11 @@ func (h *InfoHandler) getInfo(w http.ResponseWriter, r *http.Request) {
 		licenseKey = lk.LicenseKey
 	}
 
+	assistantStatus := model.AssistantStatusUnknown
+	if h.server.AssistantManager != nil {
+		assistantStatus = h.server.AssistantManager.Status()
+	}
+
 	info := &model.Info{
 		Version:                    h.server.Host.Version,
 		License:                    "Elastic License 2.0 (ELv2)",
@@ -112,6 +117,7 @@ func (h *InfoHandler) getInfo(w http.ResponseWriter, r *http.Request) {
 		Parameters:                 params,
 		ElasticVersion:             os.Getenv("ELASTIC_VERSION"),
 		UserId:                     userId,
+		Permissions:                h.server.GetRequestorPermissions(r.Context()),
 		Timezones:                  h.timezones,
 		SrvToken:                   srvToken,
 		ForceUserOtp:               forceUserOtp,
@@ -120,6 +126,7 @@ func (h *InfoHandler) getInfo(w http.ResponseWriter, r *http.Request) {
 		CustomReports:              h.getCustomReports(h.server.Config.CustomReportsPath),
 		LastUnreadNotificationTime: lastUnreadNotificationTime,
 		NotificationsStarted:       notificationsStarted,
+		AssistantStatus:            assistantStatus,
 	}
 
 	web.Respond(w, r, http.StatusOK, info)

@@ -657,3 +657,153 @@ test('loadUrlParameters parses tab=alarms and tab=metrics with nodeId', () => {
 
 
 
+
+test('mon drops header, cell and card bind trafficMonInDropsPps', () => {
+	const fs = require('fs');
+	const path = require('path');
+
+	const header = comp.headers.find(h => h.title == comp.i18n.trafficMonInDropsAbbr);
+	expect(header.value).toBe('trafficMonInDropsPps');
+
+	const html = fs.readFileSync(path.join(__dirname, '../../pages/grid.html'), 'utf8');
+	const lines = html.split('\n');
+	const cell = lines.find(line => line.includes("'nodeTrafficMonInDrops_' + item.id"));
+	const card = lines.find(line => line.includes('id="node_trafficMonInDrops"'));
+	expect(cell).toContain('formatDecimal1(item.' + header.value + ') }} {{ i18n.pps }}');
+	expect(card).toContain('formatDecimal1(item.' + header.value + ') }} {{ i18n.pps }}');
+	expect(html).not.toContain('trafficMonDropsMbs');
+	expect(html).not.toContain('trafficMonInDropsMbs');
+});
+
+test('packets per second i18n keys', () => {
+	const en = global.i18n.getLocalizedTranslations('en-US');
+	expect(en.pps).toBe('packets/s');
+	expect(en.unitPps).toBe('Unit: packets/s');
+});
+
+test('addRecommendedAlarms closes Options, switches to the Alarms tab and opens the recommended alarms', () => {
+	const showAddRecommended = jest.fn();
+	comp.$refs = { alarmsManager: { showAddRecommended } };
+	comp.showOptionsDialog = true;
+	comp.activeTab = 'nodes';
+
+	const optionsHeader = document.createElement('button');
+	optionsHeader.id = 'gridOptionsHeader';
+	document.body.appendChild(optionsHeader);
+
+	try {
+		comp.addRecommendedAlarms();
+
+		expect(comp.showOptionsDialog).toBe(false);
+		expect(comp.activeTab).toBe('alarms');
+		expect(showAddRecommended).toHaveBeenCalledTimes(1);
+		expect(showAddRecommended).toHaveBeenCalledWith(optionsHeader);
+	} finally {
+		optionsHeader.remove();
+	}
+});
+
+test('addRecommendedAlarms waits one more tick for the alarms manager', () => {
+	const showAddRecommended = jest.fn();
+	const originalNextTick = comp.$nextTick;
+	const ticks = [];
+	comp.$nextTick = (fn) => ticks.push(fn);
+	comp.$refs = {};
+
+	comp.addRecommendedAlarms();
+	ticks.shift()();
+	expect(showAddRecommended).not.toHaveBeenCalled();
+	comp.$refs = { alarmsManager: { showAddRecommended } };
+	ticks.shift()();
+	expect(showAddRecommended).toHaveBeenCalledTimes(1);
+
+	comp.$root.log = jest.fn();
+	comp.$refs = {};
+	comp.addRecommendedAlarms();
+	ticks.shift()();
+	ticks.shift()();
+	expect(ticks).toHaveLength(0);
+	expect(comp.$root.log).toHaveBeenCalled();
+
+	comp.$nextTick = originalNextTick;
+});
+
+test('showRecommendedAlarmsButton requires an admin, alarms enabled and recommended alarms', () => {
+	const originalParameters = comp.$root.parameters;
+	const originalIsUserAdmin = comp.isUserAdmin;
+	const originalAlarmsEnabled = comp.alarmsEnabled;
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: 'Root Disk Usage' }] } };
+
+	comp.isUserAdmin = true;
+	comp.alarmsEnabled = true;
+	expect(comp.showRecommendedAlarmsButton()).toBe(true);
+
+	comp.isUserAdmin = false;
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+
+	comp.isUserAdmin = true;
+	comp.alarmsEnabled = false;
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+
+	comp.alarmsEnabled = true;
+	comp.$root.parameters = { grid: { recommendedAlarms: [] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: {} };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: '   ' }] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: 42 }] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [null] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{}] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: 'not-a-list' } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(false);
+	comp.$root.parameters = { grid: { recommendedAlarms: [{ name: '  ' }, { name: 'CPU' }] } };
+	expect(comp.showRecommendedAlarmsButton()).toBe(true);
+
+	comp.$root.parameters = originalParameters;
+	comp.isUserAdmin = originalIsUserAdmin;
+	comp.alarmsEnabled = originalAlarmsEnabled;
+});
+
+test('onAlarmSaved clears the saved alarm attention states for the selected subgrid', () => {
+	const originalSelectedGridId = comp.$root.selectedGridId;
+	comp.$root.selectedGridId = 'subgrid-1';
+	comp.$root.onAlarmStatesReset = jest.fn();
+
+	comp.onAlarmSaved({ id: 'a1' });
+	expect(comp.$root.onAlarmStatesReset).toHaveBeenCalledTimes(1);
+	expect(comp.$root.onAlarmStatesReset).toHaveBeenCalledWith({ alarmId: 'a1', gridId: 'subgrid-1' });
+
+	comp.onAlarmSaved();
+	comp.onAlarmSaved({ name: 'new alarm' });
+	comp.$root.selectedGridId = '';
+	comp.onAlarmSaved({ id: 'a1' });
+	expect(comp.$root.onAlarmStatesReset).toHaveBeenCalledTimes(1);
+
+	comp.$root.selectedGridId = originalSelectedGridId;
+});
+
+test('grid template wires alarm-saved beside alarm-deleted on the alarms manager', () => {
+	const fs = require('fs');
+	const path = require('path');
+	const html = fs.readFileSync(path.join(__dirname, '../../pages/grid.html'), 'utf8');
+
+	expect(html).toContain('@alarm-saved="onAlarmSaved" @alarm-deleted="onAlarmDeleted"');
+});
+
+test('grid template wires the recommended alarms button', () => {
+	const fs = require('fs');
+	const path = require('path');
+	const html = fs.readFileSync(path.join(__dirname, '../../pages/grid.html'), 'utf8');
+
+	expect(html).toContain('v-if="showRecommendedAlarmsButton()"');
+	expect(html).toContain('data-aid="grid_options_recommended_alarms"');
+	expect(html).toContain('data-aid="grid_options_add_recommended_alarms_button"');
+	expect(html).toContain('@click="addRecommendedAlarms()"');
+	expect(html).toContain('{{ i18n.alarmAddRecommended }}');
+	expect(html).toContain('{{ i18n.gridOptionsRecommendedAlarmsHint }}');
+	expect(html).toContain('id="gridOptionsHeader"');
+});

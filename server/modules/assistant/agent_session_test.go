@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/security-onion-solutions/securityonion-soc/config"
+	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/module"
 	"github.com/security-onion-solutions/securityonion-soc/server"
@@ -76,7 +77,7 @@ func sseError(message string) string {
 	w := newSSEEventWriter(log.Log, &buf)
 	w.writeMessageStart("test-model")
 	w.writeContentBlockDelta(0, "text_delta", "partial")
-	w.writeError(message)
+	w.writeError(errors.New(message))
 	w.writeDone()
 	return buf.String()
 }
@@ -235,6 +236,13 @@ func newHeadlessFixtureWithStore(t *testing.T, ctrl *gomock.Controller, store se
 		},
 	}
 
+	analyst := &mockTool{name: "delegate_to_Analyst", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+		return &model.ToolResponse{
+			ToolName: "delegate_to_Analyst",
+			Result:   model.DelegationKickoff{ChildSessionId: "child-1", ChildModel: "Analyst", Objective: "child objective", AgentName: "Analyst"},
+		}, nil
+	}}
+
 	f.ac = &AssistantCoordinator{
 		srv:       srv,
 		IOManager: mockIO,
@@ -243,20 +251,13 @@ func newHeadlessFixtureWithStore(t *testing.T, ctrl *gomock.Controller, store se
 		},
 		isAgentic: true,
 		agents: map[string]model.Agent{
-			"Hunter":  {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt"}},
-			"Analyst": {Name: "Analyst", Enabled: true, AllowedSkills: []string{"Hunt"}},
+			"Hunter":  {Name: "Hunter", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
+			"Analyst": {Name: "Analyst", Enabled: true, AllowedSkills: []string{"Hunt"}, CanDelegateTo: []string{"Analyst"}},
 		},
-		agentMapping:    map[string]string{"Hunter": "test-model@MyAdapter", "Analyst": "test-model@MyAdapter"},
-		SkillLibrary:    map[string]model.Skill{"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true}},
-		FunctionLibrary: map[string]Tool{"query_events": f.tool},
-		DelegationLibrary: map[string]Tool{
-			"delegate_to_Analyst": &mockTool{name: "delegate_to_Analyst", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
-				return &model.ToolResponse{
-					ToolName: "delegate_to_Analyst",
-					Result:   model.DelegationKickoff{ChildSessionId: "child-1", ChildModel: "Analyst", Objective: "child objective", AgentName: "Analyst"},
-				}, nil
-			}},
-		},
+		agentMapping:         map[string]string{"Hunter": "test-model@MyAdapter", "Analyst": "test-model@MyAdapter"},
+		SkillLibrary:         map[string]model.Skill{"Hunt": {Name: "Hunt", Tools: []string{"query_events"}, Enabled: true}},
+		FunctionLibrary:      map[string]Tool{"query_events": f.tool},
+		DelegationLibrary:    map[string]Tool{"Analyst": analyst, "delegate_to_Analyst": analyst},
 		agentSessionMaxTurns: 20,
 		toolUseTurnAttempts:  DEFAULT_TOOL_USE_TURN_ATTEMPTS,
 	}
@@ -481,6 +482,19 @@ func TestRunAgentSession_CreatesTheRequestedSessionId(t *testing.T) {
 	assert.NotNil(t, f.store.session(req.SessionId))
 }
 
+func TestDelegationFailure(t *testing.T) {
+	assert.Equal(t, ErrAgentSessionBusy, delegationFailure(ErrAgentSessionBusy))
+
+	raw := errors.New("dial tcp 10.0.0.5:443: connection refused")
+	wrapped := delegationFailure(raw)
+	assert.ErrorIs(t, wrapped, ErrDelegationFailed)
+	assert.ErrorIs(t, wrapped, raw)
+	assert.Equal(t, ErrDelegationFailed.Error(), web.ConvertErrorToSafeString(wrapped))
+
+	denied := delegationFailure(model.NewUnauthorized("bob", "read", "events"))
+	assert.Equal(t, "ERROR_PERMISSION_DENIED", web.ConvertErrorToSafeString(denied))
+}
+
 func TestRunAgentSession_BusyChildResolvesAsErrorResult(t *testing.T) {
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
@@ -500,7 +514,7 @@ func TestRunAgentSession_BusyChildResolvesAsErrorResult(t *testing.T) {
 	results := toolResults(f.store.messages(res.SessionId))
 	require.Len(t, results, 1)
 	assert.True(t, results[0].IsError)
-	assert.Contains(t, results[0].Content[0].Text, ErrAgentSessionBusy.Error())
+	assert.Equal(t, ErrAgentSessionBusy.Error(), results[0].Content[0].Text)
 	assertUnlocked(t, f.ac, res.SessionId)
 }
 
@@ -633,16 +647,23 @@ func TestRunAgentSession_ToolFailureResolvesAsErrorResult(t *testing.T) {
 		{
 			name: "error",
 			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
-				return nil, errors.New("boom")
+				return nil, errors.New("ERROR_ASSISTANT_SEARCH_FAILED: index so-case is read-only")
 			},
-			want: "boom",
+			want: "ERROR_ASSISTANT_SEARCH_FAILED",
+		},
+		{
+			name: "error without a code",
+			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+				return nil, errors.New("dial tcp 10.0.0.5:9200: connection refused")
+			},
+			want: web.GENERIC_ERROR_MESSAGE,
 		},
 		{
 			name: "no result",
 			execute: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
 				return nil, nil
 			},
-			want: "tool returned no result",
+			want: "ERROR_ASSISTANT_TOOL_NO_RESULT",
 		},
 	}
 
@@ -675,6 +696,79 @@ func TestRunAgentSession_ToolFailureResolvesAsErrorResult(t *testing.T) {
 	}
 }
 
+// The refusal resolves as an error result and the run continues.
+func TestRunAgentSession_UngrantedToolRefused(t *testing.T) {
+	tests := map[string]struct {
+		tool        string
+		noDelegates bool
+	}{
+		"tool no skill grants":             {tool: "create_schedule"},
+		"delegation outside CanDelegateTo": {tool: "delegate_to_Analyst", noDelegates: true},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			ctrl := gomock.NewController(t)
+			defer ctrl.Finish()
+
+			f := newHeadlessFixture(t, ctrl, sseToolUses(sseToolCall{"t1", tc.tool, `{}`}), sseText("done"))
+			ran := false
+			f.ac.FunctionLibrary["create_schedule"] = &mockTool{name: "create_schedule", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+				ran = true
+				return &model.ToolResponse{ToolName: "create_schedule"}, nil
+			}}
+			if tc.noDelegates {
+				hunter := f.ac.agents["Hunter"]
+				hunter.CanDelegateTo = []string{}
+				f.ac.agents["Hunter"] = hunter
+			}
+
+			res, err := f.ac.RunAgentSession(userCtx(), baseRequest())
+			require.NoError(t, err)
+			assert.Equal(t, "done", res.FinalText)
+			assert.False(t, ran)
+			// No child session: the delegation never started.
+			assert.Equal(t, 2, f.script.count())
+
+			results := toolResults(f.store.messages(res.SessionId))
+			require.Len(t, results, 1)
+			assert.True(t, results[0].IsError)
+			assert.Equal(t, ErrToolNotGranted.Error(), results[0].Content[0].Text)
+		})
+	}
+}
+
+func TestRunAgentSession_ChildHeldToItsOwnGrants(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+
+	f := newHeadlessFixture(t, ctrl,
+		sseToolUses(sseToolCall{"d1", "delegate_to_Analyst", `{"objective":"x"}`}),
+		sseToolUses(sseToolCall{"c1", "create_schedule", `{}`}),
+		sseText("child answer"),
+		sseText("final"))
+	ran := false
+	f.ac.FunctionLibrary["create_schedule"] = &mockTool{name: "create_schedule", executeFunc: func(context.Context, *server.Server, *model.ToolRequest) (*model.ToolResponse, error) {
+		ran = true
+		return &model.ToolResponse{ToolName: "create_schedule"}, nil
+	}}
+	f.ac.SkillLibrary["ManageSchedules"] = model.Skill{Name: "ManageSchedules", Tools: []string{"create_schedule"}, Enabled: true}
+	hunter := f.ac.agents["Hunter"]
+	hunter.AllowedSkills = []string{"Hunt", "ManageSchedules"}
+	f.ac.agents["Hunter"] = hunter
+
+	res, err := f.ac.RunAgentSession(userCtx(), baseRequest())
+	require.NoError(t, err)
+	assert.Equal(t, "final", res.FinalText)
+	assert.False(t, ran)
+
+	results := toolResults(f.store.messages("child-1"))
+	require.Len(t, results, 1)
+	assert.Equal(t, "c1", results[0].ToolUseId)
+	assert.True(t, results[0].IsError)
+	assert.Equal(t, ErrToolNotGranted.Error(), results[0].Content[0].Text)
+}
+
 // A child that fails resolves the parent's delegate tool_use with the error; only a
 // cancelled run stops the parent.
 func TestRunAgentSession_FailedChildResolvesAsErrorResult(t *testing.T) {
@@ -697,8 +791,7 @@ func TestRunAgentSession_FailedChildResolvesAsErrorResult(t *testing.T) {
 	require.Len(t, results, 1)
 	assert.Equal(t, "d1", results[0].ToolUseId)
 	assert.True(t, results[0].IsError)
-	assert.Contains(t, results[0].Content[0].Text, "the delegated sub-agent could not complete")
-	assert.Contains(t, results[0].Content[0].Text, "child exploded")
+	assert.Equal(t, ErrDelegationFailed.Error(), results[0].Content[0].Text)
 
 	childMsgs := f.store.messages("child-1")
 	require.Len(t, childMsgs, 2)
@@ -1112,7 +1205,7 @@ func (a *cancelledStreamAdapter) SendMessageStream(ctx context.Context, req *mod
 // The SDK adapters report a cancelled context as an SSE error event; an adapter may
 // instead end its stream cleanly. The cause must surface either way.
 var streamEndings = map[string]func(w *sseEventWriter, cause error){
-	"sse error event": func(w *sseEventWriter, cause error) { w.writeError(cause.Error()); w.writeDone() },
+	"sse error event": func(w *sseEventWriter, cause error) { w.writeError(cause); w.writeDone() },
 	"clean close":     func(w *sseEventWriter, _ error) { w.writeMessageStop(); w.writeDone() },
 }
 
@@ -1370,6 +1463,39 @@ func TestRunAgentSession_OwnerComesFromContextUnlessRequested(t *testing.T) {
 			assert.Equal(t, tc.want, seen)
 		})
 	}
+}
+
+// Automated runs read as SYSTEM_ID, which has no inbox, so the store refuses them.
+func TestRunAgentSession_HeadlessNotificationReadIsRefused(t *testing.T) {
+	ctrl := gomock.NewController(t)
+	defer ctrl.Finish()
+	defer licensing.Shutdown()
+	licensing.Test(licensing.FEAT_NTF, 0, 0, "", "")
+
+	f := newHeadlessFixture(t, ctrl, sseToolUses(sseToolCall{"n1", "query_notifications", `{}`}), sseText("done"))
+	f.ac.srv.Config.DeveloperEnabled = true
+	f.ac.FunctionLibrary["query_notifications"] = &QueryNotificationsTool{}
+	f.ac.SkillLibrary["Hunt"] = model.Skill{Name: "Hunt", Tools: []string{"query_events", "query_notifications"}, Enabled: true}
+
+	missingUser := errors.New("unauthorized: missing user in context")
+	store := servermock.NewMockNotificationstore(ctrl)
+	store.EXPECT().GetNotifications(gomock.Any(), "", DEFAULT_QUERY_NOTIFICATIONS_LIMIT).DoAndReturn(
+		func(ctx context.Context, _ string, _ ...int) (*model.NotificationListResponse, error) {
+			assert.Equal(t, server.SYSTEM_ID, ctx.Value(web.ContextKeyRequestorId))
+			assert.Nil(t, ctx.Value(web.ContextKeyRunAsUsername))
+			return nil, missingUser
+		})
+	f.ac.srv.Notificationstore = store
+
+	ctx := context.WithValue(context.Background(), web.ContextKeyRequestorId, server.SYSTEM_ID)
+	res, err := f.ac.RunAgentSession(ctx, baseRequest())
+	require.NoError(t, err)
+
+	results := toolResults(f.store.messages(res.SessionId))
+	require.Len(t, results, 1)
+	assert.True(t, results[0].IsError)
+	assert.Contains(t, results[0].Content[0].Text, "ERROR_NOTIFICATION_QUERY_FAILED")
+	assert.NotContains(t, results[0].Content[0].Text, missingUser.Error())
 }
 
 // --- AutomationRun wrapper --------------------------------------------------

@@ -18,6 +18,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/util"
 	"github.com/security-onion-solutions/securityonion-soc/web"
@@ -42,6 +43,8 @@ func RegisterAssistantRoutes(srv *Server, r chi.Router, prefix string) {
 	h := NewAssistantHandler(srv)
 
 	r.Route(prefix, func(r chi.Router) {
+		r.Use(h.assistantEnabled)
+
 		r.Post("/chat", h.PostChat)
 		r.Post("/tool/{name}", h.PostTool)
 		r.Get("/balance/*", h.GetBalance)
@@ -65,7 +68,9 @@ func RegisterAssistantRoutes(srv *Server, r chi.Router, prefix string) {
 		r.Put("/automations/{id}", h.UpdateAutomation)
 		r.Delete("/automations/{id}", h.DeleteAutomation)
 		r.Get("/automations/{id}/runs", h.GetAutomationRuns)
+		r.Post("/automations/{id}/runs", h.RunAutomationNow)
 		r.Get("/automations/{id}/runs/{runId}", h.GetAutomationRun)
+		r.Post("/automations/{id}/runs/{runId}/stop", h.StopAutomationRun)
 
 		r.Get("/memories", h.GetMemories)
 		r.Post("/memories", h.CreateMemory)
@@ -76,6 +81,18 @@ func RegisterAssistantRoutes(srv *Server, r chi.Router, prefix string) {
 		r.Get("/admin/sessions", h.getAllSessions)
 		r.Get("/admin/{userId}/sessions", h.GetSessionsAdmin)
 		r.Get("/admin/{userId}/sessions/{sessionId}/history", h.ManageSessionHistory)
+	})
+}
+
+// assistantEnabled rejects every request with 400 ERROR_LICENSE_INVALID unless OAI is licensed.
+func (h *AssistantHandler) assistantEnabled(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !licensing.IsEnabled(licensing.FEAT_OAI) {
+			web.Respond(w, r, http.StatusBadRequest, errors.New("ERROR_LICENSE_INVALID"))
+			return
+		}
+
+		next.ServeHTTP(w, r)
 	})
 }
 
@@ -117,7 +134,7 @@ func streamingAccepted(r *http.Request) (bool, string) {
 // @Accept       json
 // @Produce      json,text/event-stream
 // @Success      200  {array}   model.Message "AI assistant response messages"
-// @Failure      400           "The provided input object or parameters are malformed or invalid"
+// @Failure      400           "The provided input object or parameters are malformed or invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -245,7 +262,7 @@ func (h *AssistantHandler) handleStreamingChat(ctx context.Context, w http.Respo
 // @Accept       json
 // @Produce      json,text/event-stream
 // @Success      200  {array}   model.Message "AI assistant response messages after tool execution"
-// @Failure      400           "The provided input object or parameters are malformed or invalid"
+// @Failure      400           "The provided input object or parameters are malformed or invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "No pending tool request with this ID exists in the session"
@@ -499,6 +516,7 @@ func writeResolvedMarker(w http.ResponseWriter, parentSessionId, parentToolUseId
 // @Param        modelAndAdapter  path  string  true  "Model selector to get balance for: the id@adapter pair (bare id allowed, slashes in ids supported), or an agent name in agentic mode" example(sonnet-4.5@SOAI)
 // @Produce      json
 // @Success      200  {object}  model.Usage "Current assistant balance and usage information"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -547,6 +565,7 @@ func (h *AssistantHandler) GetBalance(w http.ResponseWriter, r *http.Request) {
 // @Security     bearer[assistant/read_authored]
 // @Produce      json
 // @Success      200  {array}   model.AssistantSession "List of previous conversation session metadata"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -591,7 +610,7 @@ func (h *AssistantHandler) GetSessions(w http.ResponseWriter, r *http.Request) {
 // @Param        sessionId  path  string  true  "Session ID to retrieve history for"
 // @Produce      json
 // @Success      200 {object} model.AssistantSessionDetails "Complete chat history and session details"
-// @Failure      400           "The provided session ID is invalid or missing"
+// @Failure      400           "The provided session ID is invalid or missing, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -749,17 +768,18 @@ func pendingToolApproval(sessionId string, history []*model.StoredMessage, deleg
 }
 
 // @Summary      Update metadata for a Session
-// @Description  Allow a user to modify their own session tags.
+// @Description  Add or remove one tag on a session you own. The shared tag is also added to or removed from every delegated sub-session of that session.
 // @Tags         Assistant
 // @Security     bearer[assistant/write_authored]
 // @Param        sessionId  path  string  true  "Session ID to modify"
 // @Param        request  body  model.UpdateSessionRequest   true  "Indicate what field we're doing what operation with."
 // @Produce      json
-// @Success      206           "No content"
-// @Failure      400           "The provided session ID is invalid or missing"
+// @Success      204           "No content"
+// @Failure      400           "The provided session ID is invalid or missing, the action is not add or remove, the tag is blank, the tag is reserved, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
-// @Failure      403           "Insufficient permissions for this request"
+// @Failure      403           "Insufficient permissions for this request, or the session belongs to another user"
 // @Failure      404           "Session not found"
+// @Failure      409           "The session is an automation session, already has the tag being added, lacks the tag being removed, or is attached to cases"
 // @Failure      500           "Internal SOC error; review SOC logs"
 // @Router       /connect/assistant/sessions/{sessionId} [put]
 func (h *AssistantHandler) UpdateSession(w http.ResponseWriter, r *http.Request) {
@@ -790,83 +810,38 @@ func (h *AssistantHandler) UpdateSession(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	// don't allow any actions involving reserved tags
-	for _, reservedTag := range model.ReservedSessionTags {
-		if strings.EqualFold(reservedTag, updateReq.Tag) {
-			web.Respond(w, r, http.StatusBadRequest, "reserved tag")
-
-			return
-		}
-	}
-
-	if !strings.EqualFold(updateReq.Action, "add") && !strings.EqualFold(updateReq.Action, "remove") {
-		web.Respond(w, r, http.StatusBadRequest, "invalid action")
-
-		return
-	}
-
-	// Descendants come back after the root so sharing can cascade to them below.
-	sessions, err := h.server.Assistantstore.GetSessions(ctx, model.GetSessionsWithSessionId(sessionId), model.GetSessionsWithAutomationSessions(true), model.GetSessionsWithDescendants(updateReq.Tag == model.SessionTagShared), model.GetSessionsWithMessageMeta(false))
-	if err != nil {
-		logger.WithError(err).Error("unable to get session")
-		web.Respond(w, r, http.StatusInternalServerError, err)
-
-		return
-	}
-
-	if len(sessions) == 0 || sessions[0].SessionId != sessionId {
-		logger.Error("session not found")
-		web.Respond(w, r, http.StatusNotFound, "session not found")
-
-		return
-	}
-
-	session := sessions[0]
-
-	// cannot modify an automation session
-	if slices.Contains(session.Tags, model.SessionTagAutomation) {
-		logger.Warn("cannot modify tags on an automation session")
-		web.Respond(w, r, http.StatusConflict, "automation session tags cannot be modified")
-
-		return
-	}
-
 	add := strings.EqualFold(updateReq.Action, "add")
-	if !add {
-		err = h.canRemoveTag(ctx, session, updateReq.Tag)
-		if err != nil {
-			logger.WithFields(log.Fields{
-				"assistantSessionId": sessionId,
-				"tag":                updateReq.Tag,
-			}).WithError(err).Error("unable to remove tag")
-			web.Respond(w, r, http.StatusConflict, err)
-
-			return
-		}
-	}
-
-	// Re-adding shared is allowed so descendants that missed the cascade catch up.
-	tags, changed := toggleTag(session.Tags, updateReq.Tag, add)
-	if !changed && updateReq.Tag != model.SessionTagShared {
-		logger.Warn("tag already exists on session")
-		web.Respond(w, r, http.StatusConflict, "tag already exists on session")
+	if !add && !strings.EqualFold(updateReq.Action, "remove") {
+		web.Respond(w, r, http.StatusBadRequest, ErrSessionTagActionInvalid)
 
 		return
 	}
 
-	// A shared session is readable through its sub-sessions too, so the tag
-	// follows every descendant in one write. Other tags stay on the one session.
-	if updateReq.Tag == model.SessionTagShared {
-		ids := make([]string, len(sessions))
-		for i, s := range sessions {
-			ids[i] = s.SessionId
-		}
-		err = h.server.Assistantstore.ToggleSessionsTag(ctx, ids, updateReq.Tag, add)
-	} else {
-		err = h.server.Assistantstore.UpdateSessionTags(ctx, sessionId, tags)
+	err = h.server.AssistantManager.UpdateSessionTag(ctx, sessionId, updateReq.Tag, add)
+	if errors.Is(err, ErrSessionTagInvalid) || errors.Is(err, ErrSessionTagReserved) {
+		web.Respond(w, r, http.StatusBadRequest, err)
+
+		return
+	}
+	if errors.Is(err, ErrSessionNotFound) {
+		web.Respond(w, r, http.StatusNotFound, err)
+
+		return
+	}
+	if errors.Is(err, ErrSessionAccessDenied) {
+		logger.WithField("assistantSessionId", sessionId).Warn("user attempted to tag a session they do not own")
+		web.Respond(w, r, http.StatusForbidden, err)
+
+		return
+	}
+	if errors.Is(err, ErrSessionAutomationTags) || errors.Is(err, ErrSessionTagExists) ||
+		errors.Is(err, ErrSessionTagMissing) || errors.Is(err, ErrSessionAttachedToCases) {
+		web.Respond(w, r, http.StatusConflict, err)
+
+		return
 	}
 	if err != nil {
-		logger.WithError(err).Error("unable to update session")
+		logger.WithError(err).WithField("assistantSessionId", sessionId).Error("unable to update session")
 		web.Respond(w, r, http.StatusInternalServerError, err)
 
 		return
@@ -875,43 +850,16 @@ func (h *AssistantHandler) UpdateSession(w http.ResponseWriter, r *http.Request)
 	web.Respond(w, r, http.StatusNoContent, nil)
 }
 
-func toggleTag(tags []string, tag string, present bool) ([]string, bool) {
-	if slices.Contains(tags, tag) == present {
-		return tags, false
-	}
-	if present {
-		return append(slices.Clone(tags), tag), true
-	}
-	return slices.DeleteFunc(slices.Clone(tags), func(t string) bool { return t == tag }), true
-}
-
-func (h *AssistantHandler) canRemoveTag(ctx context.Context, session *model.AssistantSession, tag string) error {
-	if !slices.Contains(session.Tags, tag) {
-		return fmt.Errorf("session does not have tag")
-	}
-
-	cases, err := h.server.Casestore.GetCaseIdsWithArtifact(ctx, "assistant_chat", session.SessionId)
-	if err != nil {
-		return err
-	}
-
-	if len(cases) != 0 {
-		return fmt.Errorf("ERROR_SESSION_ATTACHED_TO_CASES %d", len(cases))
-	}
-
-	return nil
-}
-
 // @Summary      Clone an Assistant Session
-// @Description  Copy a session you can read, and its delegated sub-sessions, into a new session you own so it can be continued. Given an alert that already references the session, as its automated triage or one of its manual investigations, the copy is also recorded on that alert as a manual investigation; that requires events/write.
+// @Description  Copy a session you can read, and its delegated sub-sessions, into a new session you own so it can be continued. Given an alert that already references the session, as its automated triage or one of its manual investigations, the copy is also recorded on that alert as a manual investigation.
 // @Tags         Assistant
-// @Security     bearer[assistant/write_authored, assistant/delete_authored]
+// @Security     bearer[assistant/write_authored, assistant/delete_authored, events/read, events/write]
 // @Param        sessionId   path   string  true   "Session ID to clone"
 // @Param        entityType  query  string  false  "alert_investigation, to record the copy on an alert" example(alert_investigation)
 // @Param        entityId    query  string  false  "The alert's soc_id" example(WKhCuTw4GPvrQA-9ksmn)
 // @Produce      json
 // @Success      201  {object}  model.AssistantSession  "The new session"
-// @Failure      400           "The provided session ID is invalid, missing, or names a delegation sub-session, or the alert does not reference the session"
+// @Failure      400           "The provided session ID is invalid, missing, or names a delegation sub-session, the alert does not reference the session, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Session not found"
@@ -988,7 +936,7 @@ const MaxSessionAccessIds = 50
 // @Param        request  body  model.SessionAccessRequest  true  "The sessions to check"
 // @Produce      json
 // @Success      200  {object}  map[string]bool  "Whether each session can be opened, keyed by session id"
-// @Failure      400           "No session ids, or more than 50"
+// @Failure      400           "No session ids, more than 50 session ids, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1056,7 +1004,7 @@ func (h *AssistantHandler) PostSessionsAccess(w http.ResponseWriter, r *http.Req
 // @Security     bearer[assistant/delete_authored]
 // @Param        sessionId  path  string  true  "Session ID to delete"
 // @Success      204           "Session successfully deleted"
-// @Failure      400           "The provided session ID is invalid or missing"
+// @Failure      400           "The provided session ID is invalid or missing, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1119,7 +1067,7 @@ func (h *AssistantHandler) DeleteSession(w http.ResponseWriter, r *http.Request)
 // @Security     bearer[assistant/read_all]
 // @Produce      json
 // @Success      200  {array}   model.UserUsage "Usage statistics for the AI assistant"
-// @Failure      400           "The provided date range is invalid or missing"
+// @Failure      400           "The provided date range is invalid or missing, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1167,6 +1115,7 @@ func (h *AssistantHandler) GetUsage(w http.ResponseWriter, r *http.Request) {
 // @Security     bearer[assistant/read_all]
 // @Produce      json
 // @Success      200  {array}   model.AssistantSession "List of previous chat session metadata"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1182,6 +1131,7 @@ func (h *AssistantHandler) getAllSessions(w http.ResponseWriter, r *http.Request
 // @Param        userId     path  string              true  "ID of the user to retrieve sessions from"
 // @Produce      json
 // @Success      200  {array}   model.AssistantSession "List of previous conversation sessions"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1245,6 +1195,7 @@ func (h *AssistantHandler) GetSessionsAdmin(w http.ResponseWriter, r *http.Reque
 // @Param        sessionId  path  string              true  "ID of the session to retrieve, it must belong to the indicated user"
 // @Produce      json
 // @Success      200  {array}   model.StoredMessage "List of messages belonging to the session"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1465,21 +1416,21 @@ func writeSSEDone(w http.ResponseWriter) {
 func (h *AssistantHandler) respondToolTurnError(w http.ResponseWriter, r *http.Request, logger log.Interface, err error, logMsg string) {
 	if errors.Is(err, ErrToolTurnBusy) {
 		logger.WithError(err).Warn("tool turn busy; another tool is running for this session")
-		web.Respond(w, r, http.StatusConflict, err.Error())
+		web.Respond(w, r, http.StatusConflict, err)
 
 		return
 	}
 
 	if errors.Is(err, ErrToolUseNotFound) {
 		logger.WithError(err).Warn("tool request targets an unknown tool_use")
-		web.Respond(w, r, http.StatusNotFound, err.Error())
+		web.Respond(w, r, http.StatusNotFound, err)
 
 		return
 	}
 
 	if errors.Is(err, ErrToolAlreadyResolved) || errors.Is(err, ErrToolRequestMismatch) {
 		logger.WithError(err).Warn("tool request rejected by validation")
-		web.Respond(w, r, http.StatusBadRequest, err.Error())
+		web.Respond(w, r, http.StatusBadRequest, err)
 
 		return
 	}
@@ -1494,7 +1445,7 @@ func (h *AssistantHandler) respondToolTurnError(w http.ResponseWriter, r *http.R
 func (h *AssistantHandler) respondChatError(w http.ResponseWriter, r *http.Request, logger log.Interface, err error, logMsg string) {
 	if errors.Is(err, ErrAgentBusy) || errors.Is(err, ErrToolTurnBusy) {
 		logger.WithError(err).Warn(logMsg)
-		web.Respond(w, r, http.StatusConflict, err.Error())
+		web.Respond(w, r, http.StatusConflict, err)
 
 		return
 	}
@@ -1502,7 +1453,7 @@ func (h *AssistantHandler) respondChatError(w http.ResponseWriter, r *http.Reque
 	logger.WithError(err).Error(logMsg)
 
 	if isClientError(err) {
-		web.Respond(w, r, http.StatusBadRequest, err.Error())
+		web.Respond(w, r, http.StatusBadRequest, err)
 	} else {
 		web.Respond(w, r, http.StatusInternalServerError, "ERROR_UPSTREAM_SERVICE_ERROR")
 	}
@@ -1740,7 +1691,7 @@ func removeAuxData(messages []*model.StoredMessage) {
 // @Param        request  body  model.StoredAgent  true  "Agent definition"
 // @Produce      json
 // @Success      200           "Agent saved"
-// @Failure      400           "The request body is invalid"
+// @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1772,6 +1723,7 @@ func (h *AssistantHandler) SaveAgent(w http.ResponseWriter, r *http.Request) {
 // @Param        name  path  string  true  "Agent name"
 // @Produce      json
 // @Success      200           "Agent deleted"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions, or the agent is system-provided"
 // @Failure      404           "Agent not found"
@@ -1789,17 +1741,19 @@ func (h *AssistantHandler) DeleteAgent(w http.ResponseWriter, r *http.Request) {
 }
 
 // @Summary      Save an Assistant Skill
-// @Description  Create or update a single skill definition, merged into the stored set by the server.
+// @Description  Create or update a single skill definition, merged into the stored set by the server. The name Tuning is reserved.
 // @Tags         Assistant
 // @Security     bearer[config/write]
 // @Param        name     path  string             true  "Skill name"
 // @Param        request  body  model.StoredSkill  true  "Skill definition"
 // @Produce      json
 // @Success      200           "Skill saved"
-// @Failure      400           "The request body is invalid"
+// @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
+// @Failure      409           "A rename targets a name already in use, or the name is reserved"
 // @Failure      500           "Internal SOC error; review SOC logs"
+// @Failure      503           "The skill is held until a failed configuration migration succeeds at a SOC restart"
 // @Router       /connect/assistant/skills/{name} [put]
 func (h *AssistantHandler) SaveSkill(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
@@ -1828,6 +1782,7 @@ func (h *AssistantHandler) SaveSkill(w http.ResponseWriter, r *http.Request) {
 // @Param        name  path  string  true  "Skill name"
 // @Produce      json
 // @Success      200           "Skill deleted"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions, or the skill is system-provided"
 // @Failure      404           "Skill not found"
@@ -1850,6 +1805,7 @@ func (h *AssistantHandler) DeleteSkill(w http.ResponseWriter, r *http.Request) {
 // @Security     bearer[automations/read]
 // @Produce      json
 // @Success      200 {array} model.Automation "The list of automations"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1873,6 +1829,7 @@ func (h *AssistantHandler) GetAutomations(w http.ResponseWriter, r *http.Request
 // @Param        id  path  string  true  "Automation ID" example(c3d44fb8-3bc2-46e2-a7d2-8a8983556d1a)
 // @Produce      json
 // @Success      200 {object} model.Automation "The automation"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Automation not found"
@@ -1897,7 +1854,7 @@ func (h *AssistantHandler) GetAutomation(w http.ResponseWriter, r *http.Request)
 // @Param        request  body  model.Automation  true  "Automation definition"
 // @Produce      json
 // @Success      200 {object} model.Automation "The created automation"
-// @Failure      400           "The request body is invalid"
+// @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -1907,14 +1864,14 @@ func (h *AssistantHandler) CreateAutomation(w http.ResponseWriter, r *http.Reque
 }
 
 // @Summary      Update an Automation
-// @Description  Replace an automation's definition. Changing its params drops the work its previous definition had queued.
+// @Description  Replace an automation's definition. Changing its params drops the work its previous definition had queued. Turning an automation off stops its in-flight run and returns that run's unfinished work items to the queue without counting them as failures.
 // @Tags         Assistant
 // @Security     bearer[config/write]
 // @Param        id       path  string            true  "Automation ID" example(c3d44fb8-3bc2-46e2-a7d2-8a8983556d1a)
 // @Param        request  body  model.Automation  true  "Automation definition"
 // @Produce      json
 // @Success      200 {object} model.Automation "The updated automation"
-// @Failure      400           "The request body is invalid"
+// @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Automation not found"
@@ -1956,6 +1913,7 @@ func (h *AssistantHandler) saveAutomation(w http.ResponseWriter, r *http.Request
 // @Param        id  path  string  true  "Automation ID" example(c3d44fb8-3bc2-46e2-a7d2-8a8983556d1a)
 // @Produce      json
 // @Success      200           "Automation deleted"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request, or the automation ships with the product"
 // @Failure      404           "Automation not found"
@@ -1986,7 +1944,7 @@ func (h *AssistantHandler) DeleteAutomation(w http.ResponseWriter, r *http.Reque
 // @Param        count         query  bool    false  "Also count every matching run" example(true)
 // @Produce      json
 // @Success      200 {object} model.AutomationRunPage "The page of runs"
-// @Failure      400           "The search is too long"
+// @Failure      400           "The search is too long, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "automationId is not a valid automation ID"
@@ -2026,6 +1984,7 @@ func (h *AssistantHandler) GetAllAutomationRuns(w http.ResponseWriter, r *http.R
 // @Param        offset  query  int     false  "Page offset" example(0)
 // @Produce      json
 // @Success      200 {object} model.AutomationRunHistory "The page of runs"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Automation not found and no runs remain for it"
@@ -2056,6 +2015,7 @@ func (h *AssistantHandler) GetAutomationRuns(w http.ResponseWriter, r *http.Requ
 // @Param        alertLimit  query  int     false  "Alerts to return, at most 10000" example(500)
 // @Produce      json
 // @Success      200 {object} model.AutomationRunDetails "The run"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Run not found under this automation"
@@ -2080,12 +2040,108 @@ func (h *AssistantHandler) GetAutomationRun(w http.ResponseWriter, r *http.Reque
 	h.respondAutomation(w, r, details, err)
 }
 
+// @Summary      Run an Automation Now
+// @Description  Start one run of the automation immediately, whether or not it is enabled or due. On a disabled automation the run is a one-off and the automation stays disabled. The caller is recorded as the run's startedBy.
+// @Tags         Assistant
+// @Security     bearer[config/write]
+// @Param        id  path  string  true  "Automation ID" example(c3d44fb8-3bc2-46e2-a7d2-8a8983556d1a)
+// @Produce      json
+// @Success      200 {object} model.AutomationRunRecord "The run that was started"
+// @Failure      400           "The automation ID is missing or malformed, the automation's kind is unknown, or the license is invalid"
+// @Failure      401           "Request was not properly authenticated"
+// @Failure      403           "Insufficient permissions for this request"
+// @Failure      404           "Automation not found"
+// @Failure      409           "A run of this automation is already in flight, or its agent is not available"
+// @Failure      500           "Internal SOC error; review SOC logs"
+// @Failure      503           "Automations are not running on this grid"
+// @Router       /connect/assistant/automations/{id}/runs [post]
+func (h *AssistantHandler) RunAutomationNow(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	if err := h.server.CheckAuthorized(ctx, "write", "config"); err != nil {
+		web.Respond(w, r, http.StatusForbidden, err)
+		return
+	}
+
+	automationId := urlParamId(r)
+	if automationId == "" {
+		log.FromContext(ctx).Error("automation id is required to run an automation now")
+		web.Respond(w, r, http.StatusBadRequest, "id is required")
+
+		return
+	}
+
+	run, err := h.server.AssistantManager.RunAutomationNow(ctx, automationId)
+	h.respondAutomation(w, r, run, err)
+}
+
+// @Summary      Stop an Automation's Run
+// @Description  Signal the named in-flight run to stop, and return before it ends. Its unfinished work items return to the queue without counting as failures. With disable, the automation is also turned off, and whatever run it has in flight is stopped even if the named run already ended; if turning it off fails, the run is still stopped and an error is returned. The first caller to stop a run is recorded as its stoppedBy, with the time as its stopTime, and a later call changes neither. A stopped run's endTime is set when its sessions have finished ending, so it is later than its stopTime.
+// @Tags         Assistant
+// @Security     bearer[config/write]
+// @Param        id       path  string                       true   "Automation ID" example(c3d44fb8-3bc2-46e2-a7d2-8a8983556d1a)
+// @Param        runId    path  string                       true   "Run ID" example(3f1a7c0e-9b21-4d8a-bc55-2e77a1f0c934)
+// @Param        request  body  model.AutomationStopRequest  false  "Stop options"
+// @Produce      json
+// @Success      202           "The run was signalled to stop"
+// @Failure      400           "The request body is malformed, an ID is missing or malformed, or the license is invalid"
+// @Failure      401           "Request was not properly authenticated"
+// @Failure      403           "Insufficient permissions for this request"
+// @Failure      404           "Automation not found when disable is set; the run is still stopped"
+// @Failure      409           "That run is not in flight; only without disable"
+// @Failure      500           "The run couldn't be recorded as stopped, or the automation couldn't be turned off; a run that was signalled is still stopping"
+// @Router       /connect/assistant/automations/{id}/runs/{runId}/stop [post]
+func (h *AssistantHandler) StopAutomationRun(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+
+	if err := h.server.CheckAuthorized(ctx, "write", "config"); err != nil {
+		web.Respond(w, r, http.StatusForbidden, err)
+		return
+	}
+
+	logger := log.FromContext(ctx)
+
+	automationId := urlParamId(r)
+	if automationId == "" {
+		logger.Error("automation id is required to stop an automation run")
+		web.Respond(w, r, http.StatusBadRequest, "id is required")
+
+		return
+	}
+
+	runId := decodePathValue(chi.URLParam(r, "runId"))
+	if runId == "" {
+		logger.Error("runId is required to stop an automation run")
+		web.Respond(w, r, http.StatusBadRequest, "runId is required")
+
+		return
+	}
+
+	request := &model.AutomationStopRequest{}
+	if err := json.NewDecoder(r.Body).Decode(request); err != nil && !errors.Is(err, io.EOF) {
+		logger.WithError(err).Error("unable to decode automation stop request")
+		web.Respond(w, r, http.StatusBadRequest, err)
+
+		return
+	}
+
+	err := h.server.AssistantManager.StopAutomationRun(ctx, automationId, runId, request.Disable)
+	if err != nil {
+		h.respondAutomation(w, r, nil, err)
+
+		return
+	}
+
+	web.Respond(w, r, http.StatusAccepted, nil)
+}
+
 // @Summary      Get Automation Activity
 // @Description  Report what agents are doing right now: every automation run queued or running with its automation's open work items, whether each item is waiting for a pool slot, what each item's live session and the children it delegated to are doing, and the load on the pool that runs agent work, interactive turns included. Open a session with GET /connect/assistant/sessions/{sessionId}; its turns stream on the assistant:stream broadcast as model.AgentStreamEvent.
 // @Tags         Assistant
 // @Security     bearer[automations/read]
 // @Produce      json
 // @Success      200 {object} model.AutomationActivity "The activity"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -2115,6 +2171,7 @@ func (h *AssistantHandler) GetAutomationActivity(w http.ResponseWriter, r *http.
 // @Param        offset  query  int     false  "Page offset" example(0)
 // @Produce      json
 // @Success      200 {object} model.MemoryResults "A page of memories"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -2149,7 +2206,7 @@ func (h *AssistantHandler) GetMemories(w http.ResponseWriter, r *http.Request) {
 // @Param        request  body  model.MemoryRequest  true  "Memory to create"
 // @Produce      json
 // @Success      200 {object} model.MemoryRecord "The created memory"
-// @Failure      400           "The request body is invalid"
+// @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      500           "Internal SOC error; review SOC logs"
@@ -2168,7 +2225,7 @@ func (h *AssistantHandler) CreateMemory(w http.ResponseWriter, r *http.Request) 
 // @Param        request  body  model.MemoryRequest  true  "Replacement memory"
 // @Produce      json
 // @Success      200 {object} model.MemoryRecord "The updated memory"
-// @Failure      400           "The request body is invalid"
+// @Failure      400           "The request body is invalid, or the license is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Memory not found"
@@ -2223,6 +2280,7 @@ func (h *AssistantHandler) saveMemory(w http.ResponseWriter, r *http.Request, id
 // @Param        id  path  string  true  "Memory ID" example(c3d44fb8-3bc2-46e2-a7d2-8a8983556d1a)
 // @Produce      json
 // @Success      200           "Memory deleted"
+// @Failure      400           "License is invalid"
 // @Failure      401           "Request was not properly authenticated"
 // @Failure      403           "Insufficient permissions for this request"
 // @Failure      404           "Memory not found"
@@ -2282,15 +2340,23 @@ func (h *AssistantHandler) respondAutomation(w http.ResponseWriter, r *http.Requ
 	}
 
 	switch {
+	case errors.Is(err, ErrInvalidAutomationParams):
+		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_NOT_FOUND"),
 		strings.Contains(err.Error(), "ERROR_AUTOMATION_RUN_NOT_FOUND"):
 		web.Respond(w, r, http.StatusNotFound, err)
 	case strings.Contains(err.Error(), "ERROR_AUTOMATION_KIND_NOT_FOUND"):
 		web.Respond(w, r, http.StatusBadRequest, err)
-	case strings.Contains(err.Error(), "ERROR_AUTOMATION_PARAMS_INVALID"):
+	case strings.Contains(err.Error(), "ERROR_LICENSE_INVALID"):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	case strings.Contains(err.Error(), "ERROR_SYSTEM_AUTOMATION_UNDELETABLE"):
 		web.Respond(w, r, http.StatusForbidden, err)
+	case strings.Contains(err.Error(), "ERROR_AUTOMATION_RUN_IN_FLIGHT"),
+		strings.Contains(err.Error(), "ERROR_AUTOMATION_RUN_NOT_IN_FLIGHT"),
+		strings.Contains(err.Error(), "ERROR_AUTOMATION_AGENT_UNAVAILABLE"):
+		web.Respond(w, r, http.StatusConflict, err)
+	case strings.Contains(err.Error(), "ERROR_AUTOMATION_SCHEDULER_UNAVAILABLE"):
+		web.Respond(w, r, http.StatusServiceUnavailable, err)
 	default:
 		log.FromContext(r.Context()).WithError(err).Error("unable to service automation request")
 		web.Respond(w, r, http.StatusInternalServerError, err)
@@ -2322,6 +2388,8 @@ func (h *AssistantHandler) respondConfigWrite(w http.ResponseWriter, r *http.Req
 		web.Respond(w, r, http.StatusNotFound, err)
 	case strings.Contains(err.Error(), "ERROR_NAME_CONFLICT"):
 		web.Respond(w, r, http.StatusConflict, err)
+	case strings.Contains(err.Error(), "ERROR_SKILL_MIGRATION_PENDING"):
+		web.Respond(w, r, http.StatusServiceUnavailable, err)
 	case strings.Contains(err.Error(), "NAME_REQUIRED"):
 		web.Respond(w, r, http.StatusBadRequest, err)
 	default:
