@@ -435,6 +435,11 @@ func (ac *AssistantCoordinator) setupAgentic(prompts map[string]string) {
 			Tools:            []string{"create_schedule"},
 			AdditionalPrompt: prompts["prompt_skill_manage_schedules"],
 		},
+		// The tool description carries its rules.
+		"Alarms": {
+			Name:  "Alarms",
+			Tools: []string{"list_alarms"},
+		},
 		// The alert triage prompt says when to call it.
 		"Assess": {
 			Name:  "Assess",

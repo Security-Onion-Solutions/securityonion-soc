@@ -5727,6 +5727,14 @@ test('shouldAutoApproveTool auto-approves list_schedules only when setting enabl
   expect(comp.shouldAutoApproveTool('list_schedules')).toBe(false);
 });
 
+test('shouldAutoApproveTool auto-approves list_alarms only when setting enabled', () => {
+  comp.alwaysApproveReadRequests = true;
+  expect(comp.shouldAutoApproveTool('list_alarms')).toBe(true);
+
+  comp.alwaysApproveReadRequests = false;
+  expect(comp.shouldAutoApproveTool('list_alarms')).toBe(false);
+});
+
 test('shouldAutoApproveTool always asks for create_schedule', () => {
   comp.alwaysApproveReadRequests = true;
   expect(comp.shouldAutoApproveTool('create_schedule')).toBe(false);

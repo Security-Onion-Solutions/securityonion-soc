@@ -8,6 +8,9 @@ package migrations
 import (
 	"context"
 	"fmt"
+	"slices"
+
+	"github.com/apex/log"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
 )
@@ -31,6 +34,50 @@ type release struct {
 // In version order.
 var releases = []release{
 	{"3.5.0", migrateTo350, skillsAddedIn350},
+	{"4.0.0", migrateTo400, skillsAddedIn400},
+}
+
+// A stored entry without the system flag under a name a release made built-in is a custom skill
+// saved before that release.
+func isShadowedCustomSkill(s model.StoredSkill, builtIn []string) bool {
+	return !s.IsSystem && slices.Contains(builtIn, s.Name)
+}
+
+// findShadowedSkills returns the shadowed custom skills, their names, and the agents granting each.
+func findShadowedSkills(skills []model.StoredSkill, agents []model.StoredAgent, builtIn []string) ([]model.StoredSkill, []string, map[string][]string) {
+	shadowed := slices.DeleteFunc(slices.Clone(skills), func(s model.StoredSkill) bool { return !isShadowedCustomSkill(s, builtIn) })
+	names := []string{}
+	holders := map[string][]string{}
+	for _, s := range shadowed {
+		names = append(names, s.Name)
+		for _, a := range agents {
+			if slices.Contains(a.AllowedSkills, s.Name) {
+				holders[s.Name] = append(holders[s.Name], a.Name)
+			}
+		}
+	}
+
+	return shadowed, names, holders
+}
+
+func withoutGrants(agents []model.StoredAgent, names []string) []model.StoredAgent {
+	for i := range agents {
+		agents[i].AllowedSkills = slices.DeleteFunc(agents[i].AllowedSkills, func(granted string) bool { return slices.Contains(names, granted) })
+	}
+	return agents
+}
+
+func logDeletedSkills(ctx context.Context, version string, shadowed []model.StoredSkill, holders map[string][]string) {
+	for _, s := range shadowed {
+		log.FromContext(ctx).WithFields(log.Fields{
+			"migrationVersion":          version,
+			"deletedSkillName":          s.Name,
+			"deletedSkillTools":         s.Tools,
+			"deletedSkillPersonaLength": len(s.Persona),
+			"deletedSkillEnabled":       s.Enabled == nil || *s.Enabled,
+			"deletedSkillAgentNames":    holders[s.Name],
+		}).Error("deleted a custom skill saved under what is now a built-in skill name, and removed it from agents; recreate it under another name")
+	}
 }
 
 // Run halts at the first failure, so no migration runs on data an earlier one hasn't finished.

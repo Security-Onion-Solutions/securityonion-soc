@@ -333,10 +333,11 @@ func TestAssistantCoordinator_InitAgenticEnabledMapsAgents(t *testing.T) {
 	assert.Equal(t, []string{"update_custom_report"}, ac.SkillLibrary["ManageReports"].Tools)
 	assert.Equal(t, []string{"list_schedules"}, ac.SkillLibrary["Schedules"].Tools)
 	assert.Equal(t, []string{"create_schedule"}, ac.SkillLibrary["ManageSchedules"].Tools)
+	assert.Equal(t, []string{"list_alarms"}, ac.SkillLibrary["Alarms"].Tools)
 	assert.NotContains(t, ac.SkillLibrary, "Tuning")
 	assert.NotContains(t, ac.SkillLibrary, "Schedule")
 
-	for _, skill := range []string{"Reports", "ManageReports", "Schedules", "ManageSchedules"} {
+	for _, skill := range []string{"Reports", "ManageReports", "Schedules", "ManageSchedules", "Alarms"} {
 		assert.True(t, ac.SkillLibrary[skill].IsSystem, skill)
 		assert.True(t, ac.SkillLibrary[skill].Enabled, skill)
 		assert.Contains(t, ac.builtinSkills, skill)
@@ -867,6 +868,7 @@ func TestSetupAgenticSkillPromptKeys(t *testing.T) {
 	}
 	assert.Empty(t, ac.SkillLibrary["ManageReports"].AdditionalPrompt)
 	assert.Empty(t, ac.SkillLibrary["Assess"].AdditionalPrompt)
+	assert.Empty(t, ac.SkillLibrary["Alarms"].AdditionalPrompt)
 }
 
 func TestBroadcastPayloadIsTheWholeAssistantBlock(t *testing.T) {

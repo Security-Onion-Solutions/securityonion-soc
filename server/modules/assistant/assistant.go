@@ -488,8 +488,11 @@ func (ac *AssistantCoordinator) Init(config module.ModuleConfig) (err error) {
 	toolsCfg, _ := config["tools"].(map[string]any)
 	queryNotificationsCfg, _ := toolsCfg["queryNotifications"].(map[string]any)
 	queryNotifications := newQueryNotificationsTool(queryNotificationsCfg)
+	listAlarmsCfg, _ := toolsCfg["listAlarms"].(map[string]any)
+	listAlarms := newListAlarmsTool(listAlarmsCfg)
 	ac.FunctionLibrary = maps.Clone(knownTools)
 	ac.FunctionLibrary[queryNotifications.GetName()] = queryNotifications
+	ac.FunctionLibrary[listAlarms.GetName()] = listAlarms
 	ac.AutomationKindLibrary = knownAutomationKinds
 	ac.DelegationLibrary = map[string]Tool{}
 
