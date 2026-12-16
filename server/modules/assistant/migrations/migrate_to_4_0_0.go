@@ -42,11 +42,11 @@ func migrateTo400(ctx context.Context, settings Settings) error {
 			return fmt.Errorf("removing skill grants: %w", err)
 		}
 		// Logged now: if the skills write fails, the next start no longer sees the holders.
-		for _, name := range names {
+		for name, agentNames := range holders {
 			log.FromContext(ctx).WithFields(log.Fields{
 				"migrationVersion":       "4.0.0",
 				"removedGrantSkillName":  name,
-				"removedGrantAgentNames": holders[name],
+				"removedGrantAgentNames": agentNames,
 			}).Warn("removed a custom skill's grants from agents before deleting the skill")
 		}
 	}
