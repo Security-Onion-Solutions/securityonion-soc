@@ -388,6 +388,10 @@ components.push({
           recipients: item.recipients ? [...item.recipients] : [],
           note: item.note || '',
         };
+        const metricObj = (this.metrics || []).find(m => m.metric === this.form.metric);
+        if (metricObj?.keys?.length > 0 && !metricObj.keys.includes(this.form.metricKey)) {
+          this.form.metricKey = metricObj.keys[0];
+        }
         this.alarmDialog = true;
       },
       getOperatorOptions() {

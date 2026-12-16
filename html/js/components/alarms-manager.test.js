@@ -169,6 +169,46 @@ test('showEditAlarm populates form with existing alarm', () => {
   expect(comp.form.note).toBe('Memory is exhausted');
 });
 
+test('showEditAlarm resets a metric key the metric no longer offers', () => {
+  comp.metrics = [
+    { metric: 'eps', keys: ['consumption_eps'] },
+    { metric: 'disk', keys: ['disk_used_root', 'disk_used_nsm'] },
+  ];
+
+  comp.showEditAlarm({ id: 'alarm-1', metric: 'eps', metricKey: 'production_eps' });
+  expect(comp.form.metricKey).toBe('consumption_eps');
+
+  comp.showEditAlarm({ id: 'alarm-2', metric: 'disk', metricKey: 'disk_used_nsm' });
+  expect(comp.form.metricKey).toBe('disk_used_nsm');
+
+  comp.showEditAlarm({ id: 'alarm-3', metric: 'eps' });
+  expect(comp.form.metricKey).toBe('consumption_eps');
+
+  comp.showEditAlarm({ id: 'alarm-4', metric: 'failed_events', metricKey: 'failed_events' });
+  expect(comp.form.metricKey).toBe('failed_events');
+});
+
+test('showEditAlarm defaults the key of a multi-key metric and keeps the saved key when the metric offers no keys', () => {
+  comp.metrics = [
+    { metric: 'disk', keys: ['disk_used_root', 'disk_used_nsm'] },
+  ];
+
+  comp.showEditAlarm({ id: 'alarm-1', metric: 'disk', metricKey: '' });
+  expect(comp.form.metricKey).toBe('disk_used_root');
+
+  comp.metrics = [];
+  comp.showEditAlarm({ id: 'alarm-2', metric: 'disk', metricKey: 'disk_used_nsm' });
+  expect(comp.form.metricKey).toBe('disk_used_nsm');
+
+  comp.metrics = [{ metric: 'net', keys: [] }];
+  comp.showEditAlarm({ id: 'alarm-3', metric: 'net', metricKey: 'traffic_mon_in' });
+  expect(comp.form.metricKey).toBe('traffic_mon_in');
+
+  comp.metrics = undefined;
+  comp.showEditAlarm({ id: 'alarm-4', metric: 'eps', metricKey: 'production_eps' });
+  expect(comp.form.metricKey).toBe('production_eps');
+});
+
 test('onMetricChange updates metricKey when metric changes', () => {
   comp.metrics = [
     { metric: 'cpu', keys: ['cpu_used'] },
