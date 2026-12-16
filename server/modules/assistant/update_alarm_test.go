@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
@@ -134,6 +135,45 @@ func TestUpdateAlarmTool_AllEcho(t *testing.T) {
 	assert.Zero(t, store.updates)
 }
 
+func TestUpdateAlarmTool_EchoAsSaved(t *testing.T) {
+	boolAlarm := model.Alarm{ID: "a1", Name: "NSM Disk", Enabled: true, Metric: "os_needs_restart", Operator: "eq", Threshold: "true", Severity: "high", ClearedSeverity: "info"}
+	twoDestinations := storedNsmAlarm()
+	twoDestinations.Destinations = []string{"soc-bell", "email"}
+	tests := []struct {
+		name      string
+		stored    model.Alarm
+		overrides map[string]any
+	}{
+		{"severity spelling", storedNsmAlarm(), map[string]any{"severity": "High ", "clearedSeverity": "INFO"}},
+		{"boolean threshold of 1", boolAlarm, map[string]any{"threshold": "1"}},
+		{"reordered destinations", twoDestinations, map[string]any{"destinations": []string{"email", "soc-bell"}}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			srv, store := newAlarmWriteServer(test.stored)
+			result := runUpdateAlarm(t, srv, alarmParams(updateAlarmBase, test.overrides))
+			assert.True(t, result.Saved)
+			assert.False(t, result.Changed)
+			assert.Zero(t, store.updates)
+		})
+	}
+}
+
+func TestUpdateAlarmTool_EchoKeepsStoredSpelling(t *testing.T) {
+	stored := storedNsmAlarm()
+	// A destination since deleted.
+	stored.Destinations = []string{"soc-bell", "gone"}
+	srv, store := newAlarmWriteServer(stored)
+
+	result := runUpdateAlarm(t, srv, alarmParams(updateAlarmBase, map[string]any{"enabled": false, "severity": "HIGH", "destinations": []string{"gone", "soc-bell"}}))
+
+	require.True(t, result.Saved, result.Problem)
+	assert.True(t, result.Changed)
+	expected := stored
+	expected.Enabled = false
+	assert.Equal(t, expected, store.Alarms[0])
+}
+
 func TestUpdateAlarmTool_DestinationsSameLength(t *testing.T) {
 	srv, store := newAlarmWriteServer(storedNsmAlarm())
 	result := runUpdateAlarm(t, srv, alarmParams(updateAlarmBase, map[string]any{"destinations": []string{"email"}}))
@@ -206,6 +246,7 @@ func TestUpdateAlarmTool_Refusals(t *testing.T) {
 		{"unknown severity", map[string]any{"severity": "urgent"}, "severity"},
 		{"unknown destination", map[string]any{"destinations": []string{"pager"}}, "destinations"},
 		{"invisible note", map[string]any{"note": "watch​this"}, "note"},
+		{"note over the byte limit", map[string]any{"note": strings.Repeat("é", model.MAX_ALARM_NOTE_LEN/2+1)}, ""},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

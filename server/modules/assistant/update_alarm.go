@@ -16,6 +16,7 @@ import (
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
+	"github.com/security-onion-solutions/securityonion-soc/server/modules/postgresmetrics"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
@@ -139,10 +140,7 @@ func (t *UpdateAlarmTool) Execute(ctx context.Context, srv *server.Server, req *
 		return refuse(&toolProblem{Code: toolProblemNotFound, Field: "currentNodeId", Value: currentNodeId, Reason: "the alarm with this ID covers another node; call list_alarms again"})
 	}
 
-	alarm := *stored
-	alarm.Destinations = slices.Clone(stored.Destinations)
-	alarm.Recipients = slices.Clone(stored.Recipients)
-	problem = decodeAlarmFields(raw, &alarm)
+	alarm, problem := applyAlarmUpdate(stored, raw)
 	if problem != nil {
 		return refuse(problem)
 	}
@@ -157,6 +155,8 @@ func (t *UpdateAlarmTool) Execute(ctx context.Context, srv *server.Server, req *
 		result.Result = &alarmWriteResult{Saved: true, Alarm: stored}
 		return result, nil
 	}
+	// Decoded again without the echoes, so they keep their stored spelling.
+	alarm, _ = applyAlarmUpdate(stored, raw)
 
 	_, problem = prepareAlarmWrite(ctx, srv, &alarm, nil, raw)
 	if problem != nil {
@@ -203,23 +203,43 @@ func alarmScope(nodeId string) string {
 	return nodeId
 }
 
+func applyAlarmUpdate(stored *model.Alarm, raw map[string]json.RawMessage) (model.Alarm, *toolProblem) {
+	alarm := *stored
+	alarm.Destinations = slices.Clone(stored.Destinations)
+	alarm.Recipients = slices.Clone(stored.Recipients)
+	return alarm, decodeAlarmFields(raw, &alarm)
+}
+
+// alarmFieldEqual compares values as they would be saved.
 func alarmFieldEqual(key string, a *model.Alarm, b *model.Alarm) bool {
 	switch key {
 	case "enabled":
 		return a.Enabled == b.Enabled
 	case "threshold":
-		return a.Threshold == b.Threshold
+		return alarmThreshold(a) == alarmThreshold(b)
 	case "durationSeconds":
 		return a.DurationSeconds == b.DurationSeconds
 	case "severity":
-		return a.Severity == b.Severity
+		return alarmSeverity(a.Severity) == alarmSeverity(b.Severity)
 	case "clearedSeverity":
-		return a.ClearedSeverity == b.ClearedSeverity
+		return alarmSeverity(a.ClearedSeverity) == alarmSeverity(b.ClearedSeverity)
 	case "destinations":
-		// nil and empty are equal.
-		return slices.Equal(a.Destinations, b.Destinations)
+		// Order and duplicates don't matter, and nil and empty are equal.
+		return slices.Equal(alarmDestinationSet(a.Destinations), alarmDestinationSet(b.Destinations))
 	case "note":
 		return a.Note == b.Note
 	}
 	return false
+}
+
+func alarmThreshold(alarm *model.Alarm) string {
+	return strings.TrimSpace(postgresmetrics.NormalizeAlarmThreshold(alarm.Metric, alarm.Threshold))
+}
+
+func alarmSeverity(severity string) string {
+	return strings.ToLower(strings.TrimSpace(severity))
+}
+
+func alarmDestinationSet(destinations []string) []string {
+	return slices.Compact(slices.Sorted(slices.Values(destinations)))
 }

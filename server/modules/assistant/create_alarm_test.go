@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
@@ -122,6 +123,8 @@ func TestCreateAlarmTool_Refusals(t *testing.T) {
 		{"invisible threshold", map[string]any{"threshold": "9​0"}, "threshold"},
 		{"number threshold", map[string]any{"threshold": 90}, "threshold"},
 		{"invisible name", map[string]any{"name": "High​CPU"}, "name"},
+		{"name over the byte limit", map[string]any{"name": strings.Repeat("é", model.MAX_ALARM_NAME_LEN/2+1)}, ""},
+		{"note over the byte limit", map[string]any{"note": strings.Repeat("x", model.MAX_ALARM_NOTE_LEN+1)}, ""},
 		{"invisible nodeId", map[string]any{"nodeId": "sensor​-01"}, "nodeId"},
 		{"invisible note", map[string]any{"note": "watch‮this"}, "note"},
 		{"recipients", map[string]any{"recipients": []string{"user-1"}}, "recipients"},
@@ -276,5 +279,5 @@ func TestCreateAlarmTool_RefusalRecord(t *testing.T) {
 	raw, err := json.Marshal(resp.Result)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"saved":false,"changed":false,"alarm":null,"unknownNodeId":false,
-		"problem":{"code":"PARAMETER_INVALID","field":"severity","value":"urgent","ids":[],"reason":"use one of info, low, medium, high, critical"}}`, string(raw))
+		"problem":{"code":"PARAMETER_INVALID","field":"severity","value":"urgent","ids":[],"reason":"use one of critical, high, medium, low, info"}}`, string(raw))
 }
