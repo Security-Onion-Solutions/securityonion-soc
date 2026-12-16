@@ -256,11 +256,17 @@ func prepareAlarmWrite(ctx context.Context, srv *server.Server, alarm *model.Ala
 		if srv.Notifier != nil {
 			known = srv.Notifier.GetDestinations()
 		}
+		// Repeats are dropped, since each would send the notification again.
+		unique := alarm.Destinations[:0]
 		for _, id := range alarm.Destinations {
 			if _, found := known[id]; !found {
 				return false, invalidParameter("destinations", id, "unknown destination; use IDs from list_destinations, or none for system routing")
 			}
+			if !slices.Contains(unique, id) {
+				unique = append(unique, id)
+			}
 		}
+		alarm.Destinations = unique
 	}
 
 	if has("name") {
@@ -294,11 +300,20 @@ func prepareAlarmWrite(ctx context.Context, srv *server.Server, alarm *model.Ala
 	return unknownNodeId, nil
 }
 
+// alarmScope returns the node an alarm's nodeId covers, empty for every node.
+func alarmScope(nodeId string) string {
+	nodeId = strings.TrimSpace(nodeId)
+	if strings.EqualFold(nodeId, "all") {
+		return ""
+	}
+	return nodeId
+}
+
 // resolveAlarmNodeId returns the node ID to save: empty for every node, else a known node's exact
 // ID. An ID no known node has is kept and flagged, since the node may be offline or rebuilding.
 func resolveAlarmNodeId(ctx context.Context, srv *server.Server, nodeId string) (string, bool, *toolProblem) {
-	nodeId = strings.TrimSpace(nodeId)
-	if nodeId == "" || strings.EqualFold(nodeId, "all") {
+	nodeId = alarmScope(nodeId)
+	if nodeId == "" {
 		return "", false, nil
 	}
 

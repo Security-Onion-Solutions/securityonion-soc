@@ -139,6 +139,8 @@ func TestUpdateAlarmTool_EchoAsSaved(t *testing.T) {
 	boolAlarm := model.Alarm{ID: "a1", Name: "NSM Disk", Enabled: true, Metric: "os_needs_restart", Operator: "eq", Threshold: "true", Severity: "high", ClearedSeverity: "info"}
 	twoDestinations := storedNsmAlarm()
 	twoDestinations.Destinations = []string{"soc-bell", "email"}
+	noCleared := storedNsmAlarm()
+	noCleared.ClearedSeverity = ""
 	tests := []struct {
 		name      string
 		stored    model.Alarm
@@ -147,6 +149,7 @@ func TestUpdateAlarmTool_EchoAsSaved(t *testing.T) {
 		{"severity spelling", storedNsmAlarm(), map[string]any{"severity": "High ", "clearedSeverity": "INFO"}},
 		{"boolean threshold of 1", boolAlarm, map[string]any{"threshold": "1"}},
 		{"reordered destinations", twoDestinations, map[string]any{"destinations": []string{"email", "soc-bell"}}},
+		{"none over empty cleared severity", noCleared, map[string]any{"clearedSeverity": "none"}},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -172,6 +175,15 @@ func TestUpdateAlarmTool_EchoKeepsStoredSpelling(t *testing.T) {
 	expected := stored
 	expected.Enabled = false
 	assert.Equal(t, expected, store.Alarms[0])
+}
+
+func TestUpdateAlarmTool_RepeatedDestinations(t *testing.T) {
+	srv, store := newAlarmWriteServer(storedNsmAlarm())
+	result := runUpdateAlarm(t, srv, alarmParams(updateAlarmBase, map[string]any{"destinations": []string{"email", "soc-bell", "email"}}))
+
+	require.True(t, result.Saved, result.Problem)
+	assert.True(t, result.Changed)
+	assert.Equal(t, []string{"email", "soc-bell"}, store.Alarms[0].Destinations)
 }
 
 func TestUpdateAlarmTool_DestinationsSameLength(t *testing.T) {

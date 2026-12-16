@@ -7,6 +7,7 @@ package assistant
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/security-onion-solutions/securityonion-soc/model"
@@ -28,9 +29,9 @@ func (t *CreateAlarmTool) GetName() string {
 }
 
 func (t *CreateAlarmTool) GetDescription() string {
-	return `Create a metric alarm, which notifies when a node's metric meets the condition for
-	durationSeconds. Omitted, enabled is true, durationSeconds is 120 and clearedSeverity is info.
-	` + alarmWriteRules
+	return fmt.Sprintf(`Create a metric alarm, which notifies when a node's metric meets the condition for
+	durationSeconds. Omitted, enabled is true, durationSeconds is %d and clearedSeverity is %s.
+	`, alarmDefaultDurationSeconds, alarmDefaultClearedSeverity) + alarmWriteRules
 }
 
 func (t *CreateAlarmTool) GetSchema() model.JSONSchema {

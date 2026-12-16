@@ -180,6 +180,9 @@ func TestCreateAlarmTool_Normalization(t *testing.T) {
 		{"known destinations", map[string]any{"destinations": []string{"soc-bell", "email"}}, func(t *testing.T, a *model.Alarm) {
 			assert.Equal(t, []string{"soc-bell", "email"}, a.Destinations)
 		}},
+		{"repeated destinations", map[string]any{"destinations": []string{"email", "soc-bell", "email"}}, func(t *testing.T, a *model.Alarm) {
+			assert.Equal(t, []string{"email", "soc-bell"}, a.Destinations)
+		}},
 		{"all nodes", map[string]any{"nodeId": "All"}, func(t *testing.T, a *model.Alarm) {
 			assert.Empty(t, a.NodeID)
 		}},

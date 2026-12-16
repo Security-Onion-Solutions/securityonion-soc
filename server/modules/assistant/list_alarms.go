@@ -153,10 +153,7 @@ func (t *ListAlarmsTool) Execute(ctx context.Context, srv *server.Server, req *m
 	}
 	result.Parameters = args
 
-	nodeId := strings.TrimSpace(args.NodeId)
-	if strings.EqualFold(nodeId, "all") {
-		nodeId = ""
-	}
+	nodeId := alarmScope(args.NodeId)
 
 	alarms, err := srv.Alarmstore.GetAlarms(ctx)
 	if err == nil {

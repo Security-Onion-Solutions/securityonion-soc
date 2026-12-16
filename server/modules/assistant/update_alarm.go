@@ -194,15 +194,6 @@ func takeStringArg(raw map[string]json.RawMessage, key string) (string, *toolPro
 	return s, invisibleCharacterProblem(key, s)
 }
 
-// alarmScope returns the node an alarm's nodeId covers, empty for every node.
-func alarmScope(nodeId string) string {
-	nodeId = strings.TrimSpace(nodeId)
-	if strings.EqualFold(nodeId, "all") {
-		return ""
-	}
-	return nodeId
-}
-
 func applyAlarmUpdate(stored *model.Alarm, raw map[string]json.RawMessage) (model.Alarm, *toolProblem) {
 	alarm := *stored
 	alarm.Destinations = slices.Clone(stored.Destinations)
@@ -222,7 +213,7 @@ func alarmFieldEqual(key string, a *model.Alarm, b *model.Alarm) bool {
 	case "severity":
 		return alarmSeverity(a.Severity) == alarmSeverity(b.Severity)
 	case "clearedSeverity":
-		return alarmSeverity(a.ClearedSeverity) == alarmSeverity(b.ClearedSeverity)
+		return alarmClearedSeverity(a.ClearedSeverity) == alarmClearedSeverity(b.ClearedSeverity)
 	case "destinations":
 		// Order and duplicates don't matter, and nil and empty are equal.
 		return slices.Equal(alarmDestinationSet(a.Destinations), alarmDestinationSet(b.Destinations))
@@ -238,6 +229,15 @@ func alarmThreshold(alarm *model.Alarm) string {
 
 func alarmSeverity(severity string) string {
 	return strings.ToLower(strings.TrimSpace(severity))
+}
+
+// Empty and none both send no cleared notification.
+func alarmClearedSeverity(severity string) string {
+	severity = alarmSeverity(severity)
+	if severity == "" {
+		return "none"
+	}
+	return severity
 }
 
 func alarmDestinationSet(destinations []string) []string {
