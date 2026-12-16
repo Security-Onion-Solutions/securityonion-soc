@@ -15,7 +15,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 )
 
-var skillsAddedIn400 = []string{"Alarms"}
+var skillsAddedIn400 = []string{"Alarms", "ManageAlarms"}
 
 // migrateTo400 deletes custom skills saved under names 4.0 made built-in. Agents are written
 // first, so a failed skills write never leaves a custom grant resolving to a built-in.

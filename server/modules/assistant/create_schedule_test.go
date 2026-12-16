@@ -148,7 +148,7 @@ func TestCreateScheduleTool_DecodeProblems(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			f := newAdminCreateScheduleFixture(t)
 			result, _ := f.run(t, test.params)
-			assertRefused(t, result, scheduleProblemParameterInvalid, test.field)
+			assertRefused(t, result, toolProblemParameterInvalid, test.field)
 			assert.Contains(t, result.Problem.Reason, test.reason)
 		})
 	}
@@ -172,7 +172,7 @@ func TestCreateScheduleTool_Times(t *testing.T) {
 	for _, test := range refused {
 		f := newAdminCreateScheduleFixture(t)
 		result, _ := f.run(t, test.params)
-		assertRefused(t, result, scheduleProblemParameterInvalid, test.field)
+		assertRefused(t, result, toolProblemParameterInvalid, test.field)
 		assert.Equal(t, test.value, result.Problem.Value)
 		assert.Equal(t, "use HH:MM, such as 09:00", result.Problem.Reason)
 	}
@@ -239,7 +239,7 @@ func TestCreateScheduleTool_Timezones(t *testing.T) {
 	for timezone, reason := range refused {
 		f := newAdminCreateScheduleFixture(t)
 		result, _ := f.run(t, fmt.Sprintf(`{"name":"A","timezone":%q}`, timezone))
-		assertRefused(t, result, scheduleProblemParameterInvalid, "timezone")
+		assertRefused(t, result, toolProblemParameterInvalid, "timezone")
 		assert.Equal(t, reason, result.Problem.Reason, timezone)
 		assert.Equal(t, timezone, result.Problem.Value)
 	}
@@ -268,13 +268,13 @@ func TestCreateScheduleTool_NamesAndDescriptions(t *testing.T) {
 		f := newAdminCreateScheduleFixture(t)
 		params, _ := json.Marshal(map[string]string{"name": test.name, "description": test.description})
 		result, _ := f.run(t, string(params))
-		assertRefused(t, result, scheduleProblemParameterInvalid, test.field)
+		assertRefused(t, result, toolProblemParameterInvalid, test.field)
 		assert.Equal(t, test.name, result.Name)
 	}
 
 	f := newAdminCreateScheduleFixture(t)
 	result, _ := f.run(t, "{\"name\":\"A\",\"description\":\"\U000026A0\U0000FE0F After hours\"}")
-	assertRefused(t, result, scheduleProblemParameterInvalid, "description")
+	assertRefused(t, result, toolProblemParameterInvalid, "description")
 	assert.Equal(t, "remove U+FE0F at character 2; invisible characters aren't allowed", result.Problem.Reason)
 	assert.Equal(t, "U+FE0F", result.Problem.Value)
 
@@ -297,7 +297,7 @@ func TestCreateScheduleTool_DuplicateNames(t *testing.T) {
 		f.store.EXPECT().GetSchedules(gomock.Any()).Return(existing, nil)
 		params, _ := json.Marshal(map[string]string{"name": name})
 		result, _ := f.run(t, string(params))
-		assertRefused(t, result, scheduleProblemNameInUse, "name")
+		assertRefused(t, result, toolProblemNameInUse, "name")
 		assert.Equal(t, ids, result.Problem.Ids, name)
 		assert.Equal(t, name, result.Problem.Value)
 	}
@@ -334,7 +334,7 @@ func TestCreateScheduleTool_Exclusions(t *testing.T) {
 
 	f = newAdminCreateScheduleFixture(t)
 	result, _ = f.run(t, `{"name":"A","excludeScheduleIds":["holidays","holidays"]}`)
-	assertRefused(t, result, scheduleProblemParameterInvalid, "excludeScheduleIds")
+	assertRefused(t, result, toolProblemParameterInvalid, "excludeScheduleIds")
 	assert.Equal(t, "holidays", result.Problem.Value)
 
 	f = newAdminCreateScheduleFixture(t)
@@ -445,7 +445,7 @@ func TestCreateScheduleTool_Automated(t *testing.T) {
 }
 
 func TestCreateScheduleTool_MarshalledResults(t *testing.T) {
-	raw, err := json.Marshal(notSaved("A", &createScheduleProblem{Code: scheduleProblemParameterInvalid}))
+	raw, err := json.Marshal(notSaved("A", &toolProblem{Code: toolProblemParameterInvalid}))
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"saved":false,"id":"","name":"A","schedule":null,"evaluatedAt":null,
 		"problem":{"code":"PARAMETER_INVALID","field":"","value":"","ids":[],"reason":""}}`, string(raw))
