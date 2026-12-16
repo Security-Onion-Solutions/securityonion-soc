@@ -171,7 +171,7 @@ func TestMigrateTo350WritesNothingWhenAReadFails(t *testing.T) {
 
 			assert.ErrorIs(t, err, errUnavailable)
 			assert.ErrorContains(t, err, "3.5.0")
-			assert.Equal(t, skillsAddedIn350, held)
+			assert.Equal(t, append(slices.Clone(skillsAddedIn350), skillsAddedIn400...), held)
 			assert.Zero(t, settings.writes)
 			assert.Equal(t, skills, settings.skills)
 			assert.Equal(t, []string{"ManageReports"}, settings.agents[0].AllowedSkills)

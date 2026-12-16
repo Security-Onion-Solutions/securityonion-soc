@@ -2192,6 +2192,8 @@ const i18n = {
       WARN_STATUS_EFFECTED_BY_FILTER: 'Saved successfully but the status of this detection is controlled by the current regex filter settings and was reverted. <a href="/#/config?s=soc.config.server.modules.suricataengine" data-aid="warning_update_configure_filters">Click here to configure those filters.</a>',
 
       ERROR_AGENT_BUSY: 'This agent is at its limit of concurrent sessions. Please try again in a moment.',
+      ERROR_ALARM_NOT_ENABLED: 'Alarms are not available on this grid.',
+      ERROR_ALARM_QUERY_FAILED: 'Failed to read alarms. Check SOC logs for details.',
       ERROR_ASSISTANT_ALL_REPORT_SLOTS_IN_USE: 'All custom report slots are in use. Clear a custom report before adding another.',
       ERROR_ASSISTANT_ASSESSMENT_AFTER_TRIAGE_RUN: 'These alerts keep the assessment recorded by the automated triage run.',
       ERROR_ASSISTANT_DELEGATION_FAILED: 'The delegated agent could not finish. Check SOC logs for details.',

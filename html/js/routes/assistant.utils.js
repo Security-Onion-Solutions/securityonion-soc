@@ -284,6 +284,7 @@ Object.assign(assistantRouteForUtils.component.methods, (function() {
             'query_notifications',
             'list_destinations',
             'list_schedules',
+            'list_alarms',
           ].includes(toolName) ||
           /^delegate_to_.+$/.test(toolName)
         )
