@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/apex/log"
+
 	"github.com/security-onion-solutions/securityonion-soc/model"
 )
 
@@ -38,6 +40,14 @@ func migrateTo400(ctx context.Context, settings Settings) error {
 		})
 		if err != nil {
 			return fmt.Errorf("removing skill grants: %w", err)
+		}
+		// Logged now: if the skills write fails, the next start no longer sees the holders.
+		for _, name := range names {
+			log.FromContext(ctx).WithFields(log.Fields{
+				"migrationVersion":       "4.0.0",
+				"removedGrantSkillName":  name,
+				"removedGrantAgentNames": holders[name],
+			}).Warn("removed a custom skill's grants from agents before deleting the skill")
 		}
 	}
 

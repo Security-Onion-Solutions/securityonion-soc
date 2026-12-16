@@ -31,7 +31,13 @@ const DEFAULT_LIST_ALARMS_MAX_STATES = 50
 const listAlarmsValueMax = 200
 
 // Alarm severities, most severe first; any other value sorts after these.
-var listAlarmsSeverityOrder = []string{"critical", "high", "medium", "low", "info"}
+var listAlarmsSeverityOrder = []string{
+	model.NotificationSeverityCritical,
+	model.NotificationSeverityHigh,
+	model.NotificationSeverityMedium,
+	model.NotificationSeverityLow,
+	model.NotificationSeverityInfo,
+}
 
 func init() {
 	t := &ListAlarmsTool{}
@@ -156,7 +162,7 @@ func (t *ListAlarmsTool) Execute(ctx context.Context, srv *server.Server, req *m
 		var states []model.AlarmState
 		states, err = srv.Alarmstore.GetAlarmStates(ctx)
 		if err == nil {
-			result.Result = t.list(ctx, srv, alarms, states, nodeId, args.IncludeOk)
+			result.Result = t.list(ctx, logger, srv, alarms, states, nodeId, args.IncludeOk)
 		}
 	}
 	if err != nil {
@@ -172,7 +178,7 @@ func (t *ListAlarmsTool) Execute(ctx context.Context, srv *server.Server, req *m
 	return result, nil
 }
 
-func (t *ListAlarmsTool) list(ctx context.Context, srv *server.Server, alarms []model.Alarm, states []model.AlarmState, nodeId string, includeOk bool) *listAlarmsResult {
+func (t *ListAlarmsTool) list(ctx context.Context, logger *log.Entry, srv *server.Server, alarms []model.Alarm, states []model.AlarmState, nodeId string, includeOk bool) *listAlarmsResult {
 	severityByAlarm := make(map[string]int, len(alarms))
 	for _, alarm := range alarms {
 		severityByAlarm[alarm.ID] = listAlarmsSeverityRank(alarm.Severity)
@@ -222,7 +228,10 @@ func (t *ListAlarmsTool) list(ctx context.Context, srv *server.Server, alarms []
 		)
 	})
 
-	kept = kept[:min(len(kept), t.getMaxStates())]
+	if result.StatesCut {
+		logger.WithFields(log.Fields{"listAlarmsMatchedStates": len(kept), "listAlarmsMaxStates": t.getMaxStates()}).Warn("list_alarms returned only the first states; raise listAlarms.maxStates to return more")
+		kept = kept[:t.getMaxStates()]
+	}
 	result.States = make([]listedAlarmState, 0, len(kept))
 	for _, state := range kept {
 		state.CurrentValue = cutRunes(state.CurrentValue, listAlarmsValueMax)

@@ -102,12 +102,19 @@ func TestMigrateTo400FinishesAfterSkillsWriteFails(t *testing.T) {
 		agents:     scoutGranted("Hunt", "Alarms"),
 		failSkills: true,
 	}
+	h := memory.New()
+	ctx := log.NewContext(context.Background(), &log.Logger{Handler: h, Level: log.DebugLevel})
 
-	held, err := Run(context.Background(), settings)
+	held, err := Run(ctx, settings)
 	assert.ErrorIs(t, err, errUnavailable)
 	assert.Equal(t, skillsAddedIn400, held)
 	assert.Equal(t, []string{"Hunt"}, settings.agents[0].AllowedSkills)
 	assert.Equal(t, "Alarms", settings.skills[0].Name)
+
+	require.Len(t, h.Entries, 1)
+	assert.Equal(t, log.WarnLevel, h.Entries[0].Level)
+	assert.Equal(t, "Alarms", h.Entries[0].Fields.Get("removedGrantSkillName"))
+	assert.Equal(t, []string{"Scout"}, h.Entries[0].Fields.Get("removedGrantAgentNames"))
 
 	settings.failSkills = false
 	_, err = Run(context.Background(), settings)

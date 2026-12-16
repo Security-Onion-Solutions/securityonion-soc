@@ -20,6 +20,8 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 
+	"github.com/apex/log"
+	"github.com/apex/log/handlers/memory"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -267,10 +269,19 @@ func TestListAlarmsTool_Execute_SortAndCut(t *testing.T) {
 	assert.False(t, res.StatesCut)
 
 	// The critical state has the oldest updatedAt and still survives the cut.
-	res = runListAlarms(t, newListAlarmsTool(map[string]any{"maxStates": float64(2)}), srv, `{}`)
+	h := memory.New()
+	ctx := log.NewContext(listAlarmsContext(), &log.Logger{Handler: h, Level: log.DebugLevel})
+	result, err := newListAlarmsTool(map[string]any{"maxStates": float64(2)}).Execute(ctx, srv, &model.ToolRequest{Params: json.RawMessage(`{}`)})
+	require.NoError(t, err)
+	res = result.Result.(*listAlarmsResult)
 	assert.Equal(t, []string{"disk@sensor-01", "cpu@sensor-01"}, stateKeys(res.States))
 	assert.Equal(t, 9, res.MatchedStates)
 	assert.True(t, res.StatesCut)
+
+	require.Len(t, h.Entries, 1)
+	assert.Equal(t, log.WarnLevel, h.Entries[0].Level)
+	assert.Equal(t, 9, h.Entries[0].Fields.Get("listAlarmsMatchedStates"))
+	assert.Equal(t, 2, h.Entries[0].Fields.Get("listAlarmsMaxStates"))
 }
 
 func TestListAlarmsTool_Execute_NodeOfflineAndValue(t *testing.T) {
