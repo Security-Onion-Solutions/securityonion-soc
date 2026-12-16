@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -143,14 +144,37 @@ func ValidateAlarmThreshold(metric, threshold string) error {
 	return nil
 }
 
+// LookupAlarmMetric returns the catalog metric spelled exactly as metric, as the evaluator
+// matches it. A non-empty key must also be one of its keys, spelled exactly.
+func LookupAlarmMetric(metric, key string) (*model.AlarmMetricInfo, bool) {
+	for i := range defaultAlarmMetrics {
+		info := &defaultAlarmMetrics[i]
+		if info.Metric == metric && (key == "" || slices.Contains(info.Keys, key)) {
+			return info, true
+		}
+	}
+	return nil, false
+}
+
+// AlarmOperatorsFor returns the operators the Grid page offers for a metric type.
+func AlarmOperatorsFor(metricType string) []string {
+	switch metricType {
+	case model.AlarmMetricTypeString:
+		return []string{model.AlarmOperatorEQ, model.AlarmOperatorNEQ, model.AlarmOperatorContains}
+	case model.AlarmMetricTypeBool:
+		return []string{model.AlarmOperatorEQ, model.AlarmOperatorNEQ}
+	default:
+		return []string{model.AlarmOperatorGT, model.AlarmOperatorGTE, model.AlarmOperatorLT, model.AlarmOperatorLTE, model.AlarmOperatorEQ, model.AlarmOperatorNEQ}
+	}
+}
+
 // ValidateAlarmOperator checks that the operator is valid for the given metric type.
 func ValidateAlarmOperator(metric, operator string) error {
 	info, found := GetAlarmMetricInfo(metric)
 	if !found || info.Type != model.AlarmMetricTypeBool {
 		return nil
 	}
-	switch model.NormalizeOperator(operator) {
-	case model.AlarmOperatorEQ, model.AlarmOperatorNEQ:
+	if slices.Contains(AlarmOperatorsFor(info.Type), model.NormalizeOperator(operator)) {
 		return nil
 	}
 	return errors.New("alarm operator must be equals or not equals for a boolean metric")

@@ -20,16 +20,12 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
-	"github.com/security-onion-solutions/securityonion-soc/util"
 	"github.com/security-onion-solutions/securityonion-soc/web"
 
 	"github.com/apex/log"
-	"golang.org/x/text/unicode/norm"
 )
 
 const (
-	scheduleProblemParameterInvalid  = "PARAMETER_INVALID"
-	scheduleProblemNameInUse         = "NAME_IN_USE"
 	scheduleProblemExclusionNotFound = "EXCLUSION_NOT_FOUND"
 
 	scheduleRegionReason = "use UTC or leave it empty for UTC; otherwise a region name such as America/New_York"
@@ -153,18 +149,10 @@ type createScheduleResult struct {
 	Saved bool   `json:"saved"`
 	Id    string `json:"id"`
 	// The requested name, also when not saved.
-	Name        string                 `json:"name"`
-	Schedule    *listedSchedule        `json:"schedule"`
-	EvaluatedAt *time.Time             `json:"evaluatedAt"`
-	Problem     *createScheduleProblem `json:"problem"`
-}
-
-type createScheduleProblem struct {
-	Code   string   `json:"code"`
-	Field  string   `json:"field"`
-	Value  string   `json:"value"`
-	Ids    []string `json:"ids"` // never null
-	Reason string   `json:"reason"`
+	Name        string          `json:"name"`
+	Schedule    *listedSchedule `json:"schedule"`
+	EvaluatedAt *time.Time      `json:"evaluatedAt"`
+	Problem     *toolProblem    `json:"problem"`
 }
 
 func (t *CreateScheduleTool) Execute(ctx context.Context, srv *server.Server, req *model.ToolRequest) (result *model.ToolResponse, err error) {
@@ -220,8 +208,8 @@ func (t *CreateScheduleTool) Execute(ctx context.Context, srv *server.Server, re
 
 	if ids := schedulesNamed(existing, args.Name); len(ids) > 0 {
 		logger.WithField("scheduleId", ids[0]).Info("Onion AI schedule create refused: name in use")
-		result.Result = notSaved(args.Name, &createScheduleProblem{
-			Code:   scheduleProblemNameInUse,
+		result.Result = notSaved(args.Name, &toolProblem{
+			Code:   toolProblemNameInUse,
 			Field:  "name",
 			Value:  args.Name,
 			Ids:    ids,
@@ -232,7 +220,7 @@ func (t *CreateScheduleTool) Execute(ctx context.Context, srv *server.Server, re
 
 	if unknown := unknownExclusions(existing, args.ExcludeScheduleIDs); len(unknown) > 0 {
 		logger.WithField("scheduleExcludeIds", unknown).Info("Onion AI schedule create refused: unknown exclusion")
-		result.Result = notSaved(args.Name, &createScheduleProblem{
+		result.Result = notSaved(args.Name, &toolProblem{
 			Code:   scheduleProblemExclusionNotFound,
 			Field:  "excludeScheduleIds",
 			Ids:    unknown,
@@ -269,18 +257,14 @@ func (t *CreateScheduleTool) Execute(ctx context.Context, srv *server.Server, re
 	return result, nil
 }
 
-func notSaved(name string, problem *createScheduleProblem) *createScheduleResult {
+func notSaved(name string, problem *toolProblem) *createScheduleResult {
 	if problem.Ids == nil {
 		problem.Ids = []string{}
 	}
 	return &createScheduleResult{Name: name, Problem: problem}
 }
 
-func invalidParameter(field string, value string, reason string) *createScheduleProblem {
-	return &createScheduleProblem{Code: scheduleProblemParameterInvalid, Field: field, Value: value, Reason: reason}
-}
-
-func decodeCreateScheduleArgs(params json.RawMessage) (*createScheduleArgs, *createScheduleProblem) {
+func decodeCreateScheduleArgs(params json.RawMessage) (*createScheduleArgs, *toolProblem) {
 	args := &createScheduleArgs{}
 	dec := json.NewDecoder(bytes.NewReader(params))
 	dec.DisallowUnknownFields()
@@ -308,7 +292,7 @@ func decodeCreateScheduleArgs(params json.RawMessage) (*createScheduleArgs, *cre
 	return args, nil
 }
 
-func checkCreateScheduleArgs(args *createScheduleArgs) *createScheduleProblem {
+func checkCreateScheduleArgs(args *createScheduleArgs) *toolProblem {
 	if args.ID != "" {
 		return invalidParameter("id", args.ID, "the store assigns the ID; leave id out")
 	}
@@ -374,26 +358,13 @@ func checkScheduleTimezone(timezone string) string {
 	return ""
 }
 
-func invisibleCharacterProblem(field string, value string, allowed ...rune) *createScheduleProblem {
-	r, position := util.FindInvisibleRune(value, allowed...)
-	if position == 0 {
-		return nil
-	}
-	codePoint := fmt.Sprintf("U+%04X", r)
-	return invalidParameter(field, codePoint, fmt.Sprintf("remove %s at character %d; invisible characters aren't allowed", codePoint, position))
-}
-
-func normalizeScheduleName(name string) string {
-	return strings.Join(strings.Fields(norm.NFC.String(util.RemoveInvisibleRunes(name))), " ")
-}
-
 // schedulesNamed returns the IDs of the schedules whose name matches name, ignoring case,
 // spacing, composition, and invisible characters.
 func schedulesNamed(schedules []model.Schedule, name string) []string {
-	want := normalizeScheduleName(name)
+	want := normalizeToolName(name)
 	ids := []string{}
 	for _, s := range schedules {
-		if strings.EqualFold(normalizeScheduleName(s.Name), want) {
+		if strings.EqualFold(normalizeToolName(s.Name), want) {
 			ids = append(ids, s.ID)
 		}
 	}

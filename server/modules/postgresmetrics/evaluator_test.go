@@ -12,6 +12,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/postgresmetrics"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestEvaluateCondition(t *testing.T) {
@@ -244,6 +245,27 @@ func TestDefaultAlarmMetrics(t *testing.T) {
 
 	_, found = postgresmetrics.GetAlarmMetricInfo("non_existent_metric")
 	assert.False(t, found)
+}
+
+func TestLookupAlarmMetric(t *testing.T) {
+	info, found := postgresmetrics.LookupAlarmMetric("disk", "")
+	require.True(t, found)
+	assert.Equal(t, "disk", info.Metric)
+
+	_, found = postgresmetrics.LookupAlarmMetric("disk", "disk_used_nsm")
+	assert.True(t, found)
+
+	// The evaluator matches spelling exactly, so these never evaluate.
+	for _, test := range [][2]string{{"Disk", ""}, {" disk", ""}, {"disk", "DISK_USED_NSM"}, {"disk", "cpu_used"}, {"non_existent_metric", ""}} {
+		_, found = postgresmetrics.LookupAlarmMetric(test[0], test[1])
+		assert.False(t, found, test)
+	}
+}
+
+func TestAlarmOperatorsFor(t *testing.T) {
+	assert.Equal(t, []string{"gt", "gte", "lt", "lte", "eq", "ne"}, postgresmetrics.AlarmOperatorsFor(model.AlarmMetricTypeNumeric))
+	assert.Equal(t, []string{"eq", "ne", "contains"}, postgresmetrics.AlarmOperatorsFor(model.AlarmMetricTypeString))
+	assert.Equal(t, []string{"eq", "ne"}, postgresmetrics.AlarmOperatorsFor(model.AlarmMetricTypeBool))
 }
 
 func TestValidateAlarmThreshold(t *testing.T) {

@@ -5740,6 +5740,12 @@ test('shouldAutoApproveTool always asks for create_schedule', () => {
   expect(comp.shouldAutoApproveTool('create_schedule')).toBe(false);
 });
 
+test('shouldAutoApproveTool always asks for create_alarm and update_alarm', () => {
+  comp.alwaysApproveReadRequests = true;
+  expect(comp.shouldAutoApproveTool('create_alarm')).toBe(false);
+  expect(comp.shouldAutoApproveTool('update_alarm')).toBe(false);
+});
+
 test('shouldAutoApproveTool returns false for other tools when setting enabled', () => {
   comp.alwaysApproveReadRequests = true;
   

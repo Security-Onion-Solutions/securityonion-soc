@@ -46,6 +46,14 @@ func TestMigrateTo400(t *testing.T) {
 			wantWrites: 1,
 			wantLogged: []any{"Alarms"},
 		},
+		"a custom ManageAlarms skill and its grants are deleted": {
+			skills:     []model.StoredSkill{{Name: "ManageAlarms", Tools: []string{"query_events"}}},
+			scout:      []string{"ManageAlarms", "Hunt"},
+			wantSkills: []model.StoredSkill{},
+			wantScout:  []string{"Hunt"},
+			wantWrites: 2,
+			wantLogged: []any{"ManageAlarms"},
+		},
 		"a saved built-in Alarms is left alone": {
 			skills:     []model.StoredSkill{{Name: "Alarms", Enabled: enabled(false), IsSystem: true}},
 			scout:      []string{"Alarms"},
