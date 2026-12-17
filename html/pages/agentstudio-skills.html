@@ -1,0 +1,139 @@
+<!-- Create skill dialog -->
+<v-dialog v-model="createSkillDialog" persistent width="900px" scrollable data-aid="agentstudio_create_skill_dialog">
+  <v-card>
+    <v-card-title class="py-4" role="heading" aria-level="2">
+      <v-icon class="mr-2">fa-puzzle-piece</v-icon>{{ i18n.agentStudioNewSkill }}
+    </v-card-title>
+    <v-divider></v-divider>
+    <v-card-text class="agentstudio-dialog-body">
+      <v-row>
+        <v-col cols="12" md="6">
+          <v-text-field v-model="newSkill.name" :label="i18n.agentStudioName" variant="outlined" density="comfortable" autofocus hide-details data-aid="agentstudio_new_skill_name"></v-text-field>
+        </v-col>
+        <v-col cols="12">
+          <v-select v-model="newSkill.tools" :items="ctx.tools" :label="i18n.tools" variant="outlined" density="comfortable" multiple chips closable-chips :hint="i18n.agentStudioToolsUnlockedHelp" persistent-hint></v-select>
+        </v-col>
+        <v-col cols="12">
+          <v-textarea v-model="newSkill.persona" :label="i18n.agentStudioPromptGuidance" variant="outlined" density="comfortable" rows="8" auto-grow :hint="i18n.agentStudioSkillPersonaHelp" persistent-hint></v-textarea>
+        </v-col>
+      </v-row>
+    </v-card-text>
+    <v-divider></v-divider>
+    <v-card-actions>
+      <v-spacer></v-spacer>
+      <v-btn variant="text" @click="createSkillDialog = false" data-aid="agentstudio_create_skill_cancel">{{ i18n.cancel }}</v-btn>
+      <v-btn variant="text" :color="newSkill.name ? 'primary' : ''" :disabled="!newSkill.name" @click="saveNewSkill()" data-aid="agentstudio_create_skill_confirm">{{ i18n.create }}</v-btn>
+    </v-card-actions>
+  </v-card>
+</v-dialog>
+
+<v-row>
+  <v-col id="agentstudio-skills" class="section-panel" data-aid="agentstudio_skills_section">
+    <v-data-table :sort-by="sortBySkills" @update:sort-by="val => sortBySkills = val"
+      :items-per-page-options="ctx.itemsPerPageOptions" v-model:items-per-page="ctx.itemsPerPage" must-sort :headers="skillHeaders" :items="ctx.skills" item-value="id" v-model:expanded="expandedSkills" data-aid="agentstudio_skills_table">
+      <template #headers="{ columns, isSorted, getSortIcon, toggleSort }">
+        <tr>
+          <template v-for="header in columns" :key="header.key">
+            <th :class="{'is-sorted': isSorted(header)}" :data-aid="'agentstudio_skills_header_' + header?.value?.toLowerCase()" :aria-sort="isSorted(header) ? (getSortIcon(header) === '$sortAsc' ? 'ascending' : 'descending') : 'none'" scope="col">
+              <span @click="toggleSort(header)">{{ header.title }}</span>
+              <template v-if="isSorted(header)">
+                <v-icon>{{ getSortIcon(header) === '$sortAsc' ? 'fa-caret-up' : 'fa-caret-down' }}</v-icon>
+              </template>
+            </th>
+          </template>
+        </tr>
+      </template>
+      <template #item="{ item, isExpanded, toggleExpand, internalItem }">
+        <tr :class="{'seamless-expanded-row': isExpanded(internalItem), 'main-row': true, 'agentstudio-row-disabled': !item.enabled}">
+          <td>
+            <v-btn icon variant="text" size="small" @click.stop="onToggleSkill(item, toggleExpand, internalItem)" :aria-expanded="isExpanded(internalItem)" :aria-label="i18n.agentStudioExpand" data-aid="agentstudio_skills_expand">
+              <v-icon v-if="isExpanded(internalItem)">fa-angle-down</v-icon>
+              <v-icon v-else>fa-angle-right</v-icon>
+            </v-btn>
+          </td>
+          <td>
+            {{ item.name }}
+            <v-chip v-if="item.isSystem" size="x-small" variant="outlined" class="ml-2" :title="i18n.agentStudioSystemSkillHelp">{{ i18n.agentStudioSystem }}</v-chip>
+          </td>
+          <td>
+            <v-chip v-for="t in item.tools" :key="t" size="small" variant="tonal" class="mr-1 my-1">{{ t }}</v-chip>
+            <span v-if="!item.tools.length" class="text-disabled">&mdash;</span>
+          </td>
+          <td>
+            <v-chip v-for="a in skillUsedBy(item.name)" :key="a" size="small" variant="outlined" class="mr-1 my-1">{{ a }}</v-chip>
+            <span v-if="!skillUsedBy(item.name).length" class="text-disabled">&mdash;</span>
+          </td>
+          <td>
+            <div class="d-flex align-center">
+              <v-switch :model-value="item.enabled" @update:model-value="toggleSkillEnabled(item)" :disabled="!ctx.canEditConfig()" color="primary" density="compact" hide-details inset
+                :aria-label="i18n.agentStudioEnabled" :title="i18n.agentStudioEnabled"
+                :data-aid="'agentstudio_skill_enabled_' + item.id"></v-switch>
+            </div>
+          </td>
+        </tr>
+      </template>
+      <template #expanded-row="{ item }">
+        <tr class="expanded-row" data-aid="agentstudio_skills_expanded">
+          <td :colspan="skillHeaders.length" class="px-0">
+            <div class="expanded-row-wrapper pa-4">
+              <v-card variant="flat" class="agentstudio-editor">
+                <v-tabs v-model="skillTabs[item.id]" color="primary" density="comfortable" class="flex-grow-0" :data-aid="'agentstudio_skill_subtabs_' + item.id">
+                  <v-tab value="tools" :data-aid="'agentstudio_skill_subtab_tools_' + item.id"><v-icon class="mr-2">fa-screwdriver-wrench</v-icon>{{ i18n.tools }}</v-tab>
+                  <v-tab value="usage" :data-aid="'agentstudio_skill_subtab_usage_' + item.id"><v-icon class="mr-2">fa-users</v-icon>{{ i18n.agentStudioUsedBy }}</v-tab>
+                  <v-tab value="persona" :data-aid="'agentstudio_skill_subtab_persona_' + item.id"><v-icon class="mr-2">fa-masks-theater</v-icon>{{ i18n.agentStudioPersona }}</v-tab>
+                </v-tabs>
+                <v-divider></v-divider>
+                <v-card-text>
+                  <v-tabs-window v-model="skillTabs[item.id]">
+                    <v-tabs-window-item value="tools">
+                      <template v-if="item.isSystem || !ctx.canEditConfig()">
+                        <div class="text-overline text-medium-emphasis">{{ i18n.tools }}</div>
+                        <div>
+                          <v-chip v-for="t in item.tools" :key="t" size="small" variant="tonal" class="mr-1 my-1">{{ t }}</v-chip>
+                          <span v-if="!item.tools.length" class="text-disabled">&mdash;</span>
+                        </div>
+                        <div v-if="item.isSystem" class="text-body-small text-medium-emphasis mt-2">{{ i18n.agentStudioSystemToolsNote }}</div>
+                      </template>
+                      <v-row v-else>
+                        <v-col cols="12" md="8">
+                          <v-select v-model="draftForSkill(item).tools" :items="ctx.tools" :label="i18n.tools" variant="outlined" density="comfortable" multiple chips closable-chips :hint="i18n.agentStudioToolsUnlockedHelp" persistent-hint :data-aid="'agentstudio_skill_tools_' + item.id"></v-select>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="usage">
+                      <div class="text-overline text-medium-emphasis">{{ i18n.agentStudioUsedBy }}</div>
+                      <div>
+                        <v-chip v-for="a in skillUsedBy(item.name)" :key="a" size="small" variant="outlined" class="mr-1 my-1">{{ a }}</v-chip>
+                        <span v-if="!skillUsedBy(item.name).length" class="text-disabled">&mdash;</span>
+                      </div>
+                      <div class="text-body-small text-medium-emphasis mt-2">{{ i18n.agentStudioUsedByHelp }}</div>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="persona">
+                      <v-alert v-if="item.isSystem" type="info" icon="fa-info" variant="tonal" density="compact" class="mb-4" :data-aid="'agentstudio_skill_persona_note_' + item.id">
+                        {{ i18n.agentStudioSystemSkillPersonaNote }}
+                      </v-alert>
+                      <v-row>
+                        <v-col cols="12">
+                          <v-textarea v-model="draftForSkill(item).persona" :label="item.isSystem ? i18n.agentStudioPersonaAddendum : i18n.agentStudioPromptGuidance" variant="outlined" density="comfortable" rows="10" auto-grow :readonly="!ctx.canEditConfig()" :hint="i18n.agentStudioSkillPersonaHelp" persistent-hint :data-aid="'agentstudio_skill_persona_' + item.id"></v-textarea>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+                  </v-tabs-window>
+                </v-card-text>
+                <v-divider></v-divider>
+                <v-card-actions class="px-4">
+                  <v-btn v-if="!item.isSystem && ctx.canEditConfig()" variant="text" color="primary" @click.stop="duplicateSkill(item)" :data-aid="'agentstudio_skill_duplicate_' + item.id">{{ i18n.duplicate }}</v-btn>
+                  <v-btn v-if="!item.isSystem && ctx.canEditConfig()" variant="text" color="error" @click.stop="ctx.confirmDelete('skill', item, () => removeSkill(item))" :data-aid="'agentstudio_skill_delete_' + item.id">{{ i18n.delete }}</v-btn>
+                  <v-spacer></v-spacer>
+                  <v-btn v-if="ctx.canEditConfig()" variant="text" :color="skillDirty(item) ? 'primary' : ''" :disabled="!skillDirty(item)" @click.stop="saveSkill(item)" :data-aid="'agentstudio_skill_save_' + item.id">{{ i18n.save }}</v-btn>
+                </v-card-actions>
+              </v-card>
+            </div>
+          </td>
+        </tr>
+      </template>
+    </v-data-table>
+  </v-col>
+</v-row>

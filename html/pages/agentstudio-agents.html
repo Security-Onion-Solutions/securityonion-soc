@@ -1,0 +1,201 @@
+<!-- Create agent dialog -->
+<v-dialog v-model="createAgentDialog" persistent width="900px" scrollable data-aid="agentstudio_create_agent_dialog">
+  <v-card>
+    <v-card-title class="py-4" role="heading" aria-level="2">
+      <v-icon class="mr-2">fa-user-tie</v-icon>{{ i18n.agentStudioNewAgent }}
+    </v-card-title>
+    <v-divider></v-divider>
+    <v-card-text class="agentstudio-dialog-body">
+      <v-row>
+        <v-col cols="12" md="6">
+          <v-text-field v-model="newAgent.name" :label="i18n.agentStudioName" variant="outlined" density="comfortable" autofocus hide-details data-aid="agentstudio_new_agent_name"></v-text-field>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-select v-model="newAgent.isOrchestrator" :items="roleItems" :label="i18n.agentStudioRole" variant="outlined" density="comfortable" hide-details></v-select>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-select v-model="newAgent.modelSelector" :items="ctx.modelItems()" :label="i18n.agentStudioExecutingModel" variant="outlined" density="comfortable" :hint="i18n.agentStudioModelHelp" persistent-hint></v-select>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-text-field :model-value="providerFor(newAgent.modelSelector)" :label="i18n.agentStudioProvider" variant="outlined" density="comfortable" readonly :hint="i18n.agentStudioProviderHelp" persistent-hint></v-text-field>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-text-field v-model.number="newAgent.maxConcurrentInstances" type="number" min="0" :label="i18n.agentStudioMaxInstances" variant="outlined" density="comfortable" prepend-inner-icon="fa-layer-group" :hint="i18n.agentStudioMaxInstancesHelp" persistent-hint data-aid="agentstudio_new_agent_max_instances"></v-text-field>
+        </v-col>
+        <v-col cols="12">
+          <v-select v-model="newAgent.allowedSkills" :items="skillNames" :label="i18n.agentStudioSkills" variant="outlined" density="comfortable" multiple chips closable-chips :hint="i18n.agentStudioSkillsHelp" persistent-hint></v-select>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-select v-model="newAgent.canDelegateTo" :items="agentNames" :label="i18n.agentStudioDelegatesTo" variant="outlined" density="comfortable" multiple chips closable-chips :hint="i18n.agentStudioDelegationHelp" persistent-hint></v-select>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-select v-model="newAgent.delegators" :items="agentNames" :label="i18n.agentStudioDelegators" variant="outlined" density="comfortable" multiple chips closable-chips :hint="i18n.agentStudioDelegatorsHelp" persistent-hint data-aid="agentstudio_new_agent_delegators"></v-select>
+        </v-col>
+        <v-col cols="12">
+          <v-textarea v-model="newAgent.description" :label="i18n.agentStudioDescription" variant="outlined" density="comfortable" rows="2" auto-grow :hint="i18n.agentStudioDescriptionHelp" persistent-hint></v-textarea>
+        </v-col>
+        <v-col cols="12">
+          <v-textarea v-model="newAgent.persona" :label="i18n.agentStudioPersona" variant="outlined" density="comfortable" rows="5" auto-grow :hint="i18n.agentStudioPersonaHelp" persistent-hint></v-textarea>
+        </v-col>
+      </v-row>
+    </v-card-text>
+    <v-divider></v-divider>
+    <v-card-actions>
+      <v-spacer></v-spacer>
+      <v-btn variant="text" @click="createAgentDialog = false" data-aid="agentstudio_create_agent_cancel">{{ i18n.cancel }}</v-btn>
+      <v-btn variant="text" :color="newAgent.name ? 'primary' : ''" :disabled="!newAgent.name" @click="saveNewAgent()" data-aid="agentstudio_create_agent_confirm">{{ i18n.create }}</v-btn>
+    </v-card-actions>
+  </v-card>
+</v-dialog>
+
+<v-row>
+  <v-col id="agentstudio-agents" class="section-panel" data-aid="agentstudio_agents_section">
+    <v-data-table :sort-by="sortByAgents" @update:sort-by="val => sortByAgents = val"
+      :items-per-page-options="ctx.itemsPerPageOptions" v-model:items-per-page="ctx.itemsPerPage" must-sort :headers="agentHeaders" :items="ctx.agents" item-value="id" v-model:expanded="expandedAgents" data-aid="agentstudio_agents_table">
+      <template #headers="{ columns, isSorted, getSortIcon, toggleSort }">
+        <tr>
+          <template v-for="header in columns" :key="header.key">
+            <th :class="{'is-sorted': isSorted(header)}" :data-aid="'agentstudio_agents_header_' + header?.value?.toLowerCase()" :aria-sort="isSorted(header) ? (getSortIcon(header) === '$sortAsc' ? 'ascending' : 'descending') : 'none'" scope="col">
+              <span @click="toggleSort(header)">{{ header.title }}</span>
+              <template v-if="isSorted(header)">
+                <v-icon>{{ getSortIcon(header) === '$sortAsc' ? 'fa-caret-up' : 'fa-caret-down' }}</v-icon>
+              </template>
+            </th>
+          </template>
+        </tr>
+      </template>
+      <template #item="{ item, isExpanded, toggleExpand, internalItem }">
+        <tr :class="{'seamless-expanded-row': isExpanded(internalItem), 'main-row': true, 'agentstudio-row-disabled': !item.enabled}">
+          <td>
+            <v-btn icon variant="text" size="small" @click.stop="onToggleAgent(item, toggleExpand, internalItem)" :aria-expanded="isExpanded(internalItem)" :aria-label="i18n.agentStudioExpand" data-aid="agentstudio_agents_expand">
+              <v-icon v-if="isExpanded(internalItem)">fa-angle-down</v-icon>
+              <v-icon v-else>fa-angle-right</v-icon>
+            </v-btn>
+          </td>
+          <td>
+            {{ item.name }}
+            <v-chip v-if="item.isSystem" size="x-small" variant="outlined" class="ml-2" :title="i18n.agentStudioSystemAgentHelp">{{ i18n.agentStudioSystem }}</v-chip>
+          </td>
+          <td>
+            <v-chip v-if="item.isOrchestrator" size="small" color="primary" variant="tonal">{{ i18n.agentStudioOrchestrator }}</v-chip>
+            <v-chip v-else size="small" variant="tonal">{{ i18n.agentStudioSpecialist }}</v-chip>
+          </td>
+          <td>{{ item.model }}</td>
+          <td>
+            <v-chip v-for="s in item.allowedSkills" :key="s" size="small" variant="tonal" class="mr-1 my-1">{{ s }}</v-chip>
+            <span v-if="!item.allowedSkills.length" class="text-disabled">&mdash;</span>
+          </td>
+          <td>
+            <v-chip v-for="d in item.canDelegateTo" :key="d" size="small" variant="outlined" class="mr-1 my-1">{{ d }}</v-chip>
+            <span v-if="!item.canDelegateTo.length" class="text-disabled">&mdash;</span>
+          </td>
+          <td>
+            <div class="d-flex align-center">
+              <v-switch :model-value="item.enabled" @update:model-value="toggleAgentEnabled(item)" color="primary" density="compact" hide-details inset
+                :disabled="!ctx.canEditConfig() || (item.enabled && !canDisableAgent(item))"
+                :aria-label="i18n.agentStudioEnabled" :title="item.enabled && !canDisableAgent(item) ? i18n.agentStudioLastOrchestrator : i18n.agentStudioEnabled"
+                :data-aid="'agentstudio_agent_enabled_' + item.id"></v-switch>
+            </div>
+          </td>
+        </tr>
+      </template>
+      <template #expanded-row="{ item }">
+        <tr class="expanded-row" data-aid="agentstudio_agents_expanded">
+          <td :colspan="agentHeaders.length" class="px-0">
+            <div class="expanded-row-wrapper pa-4">
+              <v-card variant="flat" class="agentstudio-editor">
+                <v-tabs v-model="agentTabs[item.id]" color="primary" density="comfortable" class="flex-grow-0" :data-aid="'agentstudio_agent_subtabs_' + item.id">
+                  <v-tab value="identity" :data-aid="'agentstudio_agent_subtab_identity_' + item.id"><v-icon class="mr-2">fa-id-card</v-icon>{{ i18n.agentStudioIdentity }}</v-tab>
+                  <v-tab value="model" :data-aid="'agentstudio_agent_subtab_model_' + item.id"><v-icon class="mr-2">fa-microchip</v-icon>{{ i18n.agentStudioModel }}</v-tab>
+                  <v-tab value="skills" :data-aid="'agentstudio_agent_subtab_skills_' + item.id"><v-icon class="mr-2">fa-puzzle-piece</v-icon>{{ i18n.agentStudioSkills }}</v-tab>
+                  <v-tab value="delegation" :data-aid="'agentstudio_agent_subtab_delegation_' + item.id"><v-icon class="mr-2">fa-sitemap</v-icon>{{ i18n.agentStudioDelegation }}</v-tab>
+                  <v-tab value="persona" :data-aid="'agentstudio_agent_subtab_persona_' + item.id"><v-icon class="mr-2">fa-masks-theater</v-icon>{{ i18n.agentStudioPersona }}</v-tab>
+                </v-tabs>
+                <v-divider></v-divider>
+                <v-card-text>
+                  <v-tabs-window v-model="agentTabs[item.id]">
+                    <v-tabs-window-item value="identity">
+                      <v-row>
+                        <v-col cols="12" md="6">
+                          <v-text-field v-if="item.isSystem || !ctx.canEditConfig()" :model-value="item.name" :label="i18n.agentStudioName" variant="outlined" density="comfortable" readonly hide-details></v-text-field>
+                          <v-text-field v-else v-model="draftForAgent(item).name" :label="i18n.agentStudioName" variant="outlined" density="comfortable" hide-details :data-aid="'agentstudio_agent_name_' + item.id"></v-text-field>
+                        </v-col>
+                        <v-col cols="12" md="6">
+                          <v-text-field v-if="item.isSystem || !ctx.canEditConfig()" :model-value="roleLabel(item)" :label="i18n.agentStudioRole" variant="outlined" density="comfortable" readonly hide-details></v-text-field>
+                          <v-select v-else v-model="draftForAgent(item).isOrchestrator" :items="roleItems" :label="i18n.agentStudioRole" variant="outlined" density="comfortable" hide-details></v-select>
+                        </v-col>
+                        <v-col cols="12">
+                          <v-textarea v-if="item.isSystem || !ctx.canEditConfig()" :model-value="item.description" :label="i18n.agentStudioDescription" variant="outlined" density="comfortable" rows="2" auto-grow readonly :hint="i18n.agentStudioDescriptionHelp" persistent-hint></v-textarea>
+                          <v-textarea v-else v-model="draftForAgent(item).description" :label="i18n.agentStudioDescription" variant="outlined" density="comfortable" rows="2" auto-grow :hint="i18n.agentStudioDescriptionHelp" persistent-hint></v-textarea>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="model">
+                      <v-row>
+                        <v-col cols="12" md="6">
+                          <v-select v-model="draftForAgent(item).modelSelector" :items="ctx.modelItems()" :label="i18n.agentStudioExecutingModel" variant="outlined" density="comfortable" :readonly="!ctx.canEditConfig()" :hint="i18n.agentStudioModelHelp" persistent-hint :data-aid="'agentstudio_agent_model_' + item.id"></v-select>
+                        </v-col>
+                        <v-col cols="12" md="6">
+                          <v-text-field :model-value="providerFor(draftForAgent(item).modelSelector)" :label="i18n.agentStudioProvider" variant="outlined" density="comfortable" readonly :hint="i18n.agentStudioProviderHelp" persistent-hint></v-text-field>
+                        </v-col>
+                        <v-col cols="12" md="6">
+                          <v-text-field v-model.number="draftForAgent(item).maxConcurrentInstances" type="number" min="0" :label="i18n.agentStudioMaxInstances" variant="outlined" density="comfortable" prepend-inner-icon="fa-layer-group" :readonly="!ctx.canEditConfig()" :hint="i18n.agentStudioMaxInstancesHelp" persistent-hint :data-aid="'agentstudio_agent_max_instances_' + item.id"></v-text-field>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="skills">
+                      <template v-if="item.isSystem || !ctx.canEditConfig()">
+                        <div class="text-overline text-medium-emphasis">{{ i18n.agentStudioSkills }}</div>
+                        <div>
+                          <v-chip v-for="s in item.allowedSkills" :key="s" size="small" variant="tonal" class="mr-1 my-1">{{ s }}</v-chip>
+                          <span v-if="!item.allowedSkills.length" class="text-disabled">&mdash;</span>
+                        </div>
+                        <div v-if="item.isSystem" class="text-body-small text-medium-emphasis mt-2">{{ i18n.agentStudioSystemSkillsNote }}</div>
+                      </template>
+                      <v-row v-else>
+                        <v-col cols="12" md="8">
+                          <v-select v-model="draftForAgent(item).allowedSkills" :items="skillNames" :label="i18n.agentStudioSkills" variant="outlined" density="comfortable" multiple chips closable-chips :hint="i18n.agentStudioSkillsHelp" persistent-hint></v-select>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="delegation">
+                      <v-row>
+                        <v-col cols="12" md="8">
+                          <v-select v-model="draftForAgent(item).canDelegateTo" :items="delegateChoices(item)" :label="i18n.agentStudioDelegatesTo" variant="outlined" density="comfortable" multiple chips :closable-chips="ctx.canEditConfig()" :readonly="!ctx.canEditConfig()" :hint="i18n.agentStudioDelegationHelp" persistent-hint :data-aid="'agentstudio_agent_delegation_' + item.id"></v-select>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="persona">
+                      <v-alert v-if="item.isSystem" type="info" icon="fa-info" variant="tonal" density="compact" class="mb-4" :data-aid="'agentstudio_agent_persona_note_' + item.id">
+                        {{ i18n.agentStudioSystemPersonaNote }}
+                      </v-alert>
+                      <v-row>
+                        <v-col cols="12">
+                          <v-textarea v-model="draftForAgent(item).persona" :label="item.isSystem ? i18n.agentStudioPersonaAddendum : i18n.agentStudioPersona" variant="outlined" density="comfortable" rows="10" auto-grow :readonly="!ctx.canEditConfig()" :hint="i18n.agentStudioPersonaHelp" persistent-hint :data-aid="'agentstudio_agent_persona_' + item.id"></v-textarea>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+                  </v-tabs-window>
+                </v-card-text>
+                <v-divider></v-divider>
+                <v-card-actions class="px-4">
+                  <v-btn v-if="item.enabled && $root.userHasPerm('assistant/write_authored')" variant="text" color="primary" :to="chatWithAgentLink(item)" :data-aid="'agentstudio_agent_chat_' + item.id">
+                    <v-icon class="mr-2" size="small">fa-microchip</v-icon>{{ i18n.openInOnionAi }}
+                  </v-btn>
+                  <v-btn v-if="!item.isSystem && ctx.canEditConfig()" variant="text" color="primary" @click.stop="duplicateAgent(item)" :data-aid="'agentstudio_agent_duplicate_' + item.id">{{ i18n.duplicate }}</v-btn>
+                  <v-btn v-if="!item.isSystem && ctx.canEditConfig()" variant="text" color="error" @click.stop="ctx.confirmDelete('agent', item, () => removeAgent(item))" :data-aid="'agentstudio_agent_delete_' + item.id">{{ i18n.delete }}</v-btn>
+                  <v-spacer></v-spacer>
+                  <v-btn v-if="ctx.canEditConfig()" variant="text" :color="agentDirty(item) ? 'primary' : ''" :disabled="!agentDirty(item)" @click.stop="saveAgent(item)" :data-aid="'agentstudio_agent_save_' + item.id">{{ i18n.save }}</v-btn>
+                </v-card-actions>
+              </v-card>
+            </div>
+          </td>
+        </tr>
+      </template>
+    </v-data-table>
+  </v-col>
+</v-row>

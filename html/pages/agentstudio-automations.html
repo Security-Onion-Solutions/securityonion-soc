@@ -1,0 +1,189 @@
+<!-- Create automation dialog -->
+<v-dialog v-model="createAutomationDialog" persistent width="900px" scrollable data-aid="agentstudio_create_automation_dialog">
+  <v-card>
+    <v-card-title class="py-4" role="heading" aria-level="2">
+      <v-icon class="mr-2">fa-robot</v-icon>{{ i18n.agentStudioNewAutomation }}
+    </v-card-title>
+    <v-divider></v-divider>
+    <v-card-text class="agentstudio-dialog-body">
+      <v-row>
+        <v-col cols="12" md="8">
+          <v-text-field v-model="newAutomation.displayName" :label="i18n.agentStudioName" variant="outlined" density="comfortable" autofocus hide-details data-aid="agentstudio_new_automation_name"></v-text-field>
+        </v-col>
+        <v-col cols="12" md="4">
+          <v-select :model-value="newAutomation.automationKind" @update:model-value="onNewAutomationKind" :items="automationKindItems()" :label="i18n.kind" variant="outlined" density="comfortable" :hint="i18n.agentStudioAutomationKindHelp" persistent-hint data-aid="agentstudio_new_automation_kind"></v-select>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-select v-model="newAutomation.agent" :items="automationAgentItems()" :label="i18n.agentStudioAutomationAgent" variant="outlined" density="comfortable" prepend-inner-icon="fa-user-tie" :hint="i18n.agentStudioAutomationAgentHelp" persistent-hint data-aid="agentstudio_new_automation_agent"></v-select>
+        </v-col>
+        <v-col cols="12" md="6">
+          <v-text-field v-model.number="newAutomation.intervalSeconds" type="number" min="1" :label="i18n.agentStudioAutomationInterval" :suffix="i18n.secondsLabel" variant="outlined" density="comfortable" prepend-inner-icon="fa-clock" :hint="automationIntervalHelp()" persistent-hint data-aid="agentstudio_new_automation_interval"></v-text-field>
+        </v-col>
+        <v-col v-for="field in automationKindFields(newAutomation.automationKind)" :key="field.key" cols="12" :md="field.type === 'integer' || field.type === 'number' ? 6 : 12">
+          <automation-param-field :field="field" :params="newAutomation.params"></automation-param-field>
+        </v-col>
+      </v-row>
+    </v-card-text>
+    <v-divider></v-divider>
+    <v-card-actions>
+      <v-switch v-model="newAutomation.enabled" color="primary" density="compact" inset hide-details class="ml-4" :label="i18n.agentStudioEnabled" data-aid="agentstudio_new_automation_enabled"></v-switch>
+      <v-spacer></v-spacer>
+      <v-btn variant="text" @click="createAutomationDialog = false" data-aid="agentstudio_create_automation_cancel">{{ i18n.cancel }}</v-btn>
+      <v-btn variant="text" :color="automationValid(newAutomation) ? 'primary' : ''" :disabled="!automationValid(newAutomation)" @click="saveNewAutomation()" data-aid="agentstudio_create_automation_confirm">{{ i18n.create }}</v-btn>
+    </v-card-actions>
+  </v-card>
+</v-dialog>
+
+<automation-stop-dialog v-model="showStopDialog" :automation-name="stopAutomationTarget ? stopAutomationTarget.name : ''"
+  :automation-enabled="stopAutomationTarget ? stopAutomationTarget.enabled : null" @stop="stopAutomation($event.disable)"></automation-stop-dialog>
+<div class="d-sr-only" role="status" aria-live="polite" aria-atomic="true" data-aid="agentstudio_automation_announcement">{{ automationAnnouncement }}</div>
+
+<v-row>
+  <v-col id="agentstudio-automations" class="section-panel" data-aid="agentstudio_automations_section">
+    <v-data-table :sort-by="sortByAutomations" @update:sort-by="val => sortByAutomations = val"
+      :items-per-page-options="ctx.itemsPerPageOptions" v-model:items-per-page="ctx.itemsPerPage" must-sort :headers="automationHeaders" :items="automations" item-value="id" v-model:expanded="expandedAutomations"
+      :no-data-text="i18n.agentStudioAutomationsEmpty" data-aid="agentstudio_automations_table">
+      <template #headers="{ columns, isSorted, getSortIcon, toggleSort }">
+        <tr>
+          <template v-for="header in columns" :key="header.key">
+            <th :class="{'is-sorted': isSorted(header)}" :data-aid="'agentstudio_automations_header_' + header?.value?.toLowerCase()" :aria-sort="isSorted(header) ? (getSortIcon(header) === '$sortAsc' ? 'ascending' : 'descending') : 'none'" scope="col">
+              <span @click="toggleSort(header)">{{ header.title }}</span>
+              <template v-if="isSorted(header)">
+                <v-icon>{{ getSortIcon(header) === '$sortAsc' ? 'fa-caret-up' : 'fa-caret-down' }}</v-icon>
+              </template>
+            </th>
+          </template>
+        </tr>
+      </template>
+      <template #item="{ item, isExpanded, toggleExpand, internalItem }">
+        <tr :class="{'seamless-expanded-row': isExpanded(internalItem), 'main-row': true, 'agentstudio-row-disabled': !item.enabled}">
+          <td>
+            <v-btn icon variant="text" size="small" @click.stop="onToggleAutomation(item, toggleExpand, internalItem)" :aria-expanded="isExpanded(internalItem)" :aria-label="i18n.agentStudioExpand" data-aid="agentstudio_automations_expand">
+              <v-icon v-if="isExpanded(internalItem)">fa-angle-down</v-icon>
+              <v-icon v-else>fa-angle-right</v-icon>
+            </v-btn>
+          </td>
+          <td>
+            {{ item.displayName }}
+            <v-chip v-if="item.isSystem" size="x-small" variant="outlined" class="ml-2" :title="i18n.agentStudioSystemAutomationHelp">{{ i18n.agentStudioSystem }}</v-chip>
+          </td>
+          <td><v-chip size="small" variant="tonal">{{ automationKindLabel(item.automationKind) }}</v-chip></td>
+          <td>{{ formatInterval(item.intervalSeconds) }}</td>
+          <td><v-chip size="small" variant="outlined">{{ item.agent }}</v-chip></td>
+          <td class="agentstudio-status-cell">
+            <div v-if="automationStatus(item)" class="d-flex align-center ga-2" :data-aid="'agentstudio_automation_status_' + item.id">
+              <v-chip size="small" :color="automationStatusColor(automationStatus(item))" :variant="automationStatusColor(automationStatus(item)) ? 'flat' : 'tonal'">
+                <v-progress-circular v-if="automationStatus(item) === 'running'" indeterminate size="12" width="2" class="mr-2" aria-hidden="true"></v-progress-circular>
+                {{ automationStatusLabel(automationStatus(item)) }}
+              </v-chip>
+              <span class="text-body-small text-medium-emphasis text-no-wrap" :title="i18n.agentStudioAutomationLastRun">{{ automationLastRun(item) }}</span>
+            </div>
+            <span v-else class="text-disabled">&mdash;</span>
+          </td>
+          <td>
+            <div class="d-flex align-center">
+              <v-switch :model-value="item.enabled" @update:model-value="toggleAutomationEnabled(item)" :disabled="!ctx.canEditConfig() || !automationKind(item.automationKind)" color="primary" density="compact" hide-details inset
+                :aria-label="i18n.agentStudioAutomationAutoStart" :title="i18n.agentStudioAutomationAutoStart" :data-aid="'agentstudio_automation_enabled_' + item.id"></v-switch>
+            </div>
+          </td>
+          <td v-if="ctx.canEditConfig()">
+            <v-btn variant="text" size="small" v-bind="automationActionProps(item)" @click.stop="onAutomationAction(item, $event)"
+              :aria-disabled="actionPending[item.id] ? 'true' : 'false'" :aria-label="automationActionLabel(item)"></v-btn>
+          </td>
+        </tr>
+      </template>
+      <template #expanded-row="{ item }">
+        <tr class="expanded-row" data-aid="agentstudio_automations_expanded">
+          <td :colspan="automationHeaders.length" class="px-0">
+            <div class="expanded-row-wrapper pa-4">
+              <v-card variant="flat" class="agentstudio-editor">
+                <v-tabs v-model="automationTabs[item.id]" color="primary" density="comfortable" class="flex-grow-0" :data-aid="'agentstudio_automation_subtabs_' + item.id">
+                  <v-tab value="general" :data-aid="'agentstudio_automation_subtab_general_' + item.id"><v-icon class="mr-2">fa-id-card</v-icon>{{ i18n.general }}</v-tab>
+                  <v-tab value="settings" :data-aid="'agentstudio_automation_subtab_settings_' + item.id"><v-icon class="mr-2">fa-sliders</v-icon>{{ i18n.settings }}</v-tab>
+                  <v-tab value="activity" :data-aid="'agentstudio_automation_subtab_activity_' + item.id"><v-icon class="mr-2">fa-clock-rotate-left</v-icon>{{ i18n.agentStudioAutomationActivity }}</v-tab>
+                </v-tabs>
+                <v-divider></v-divider>
+                <v-card-text>
+                  <v-tabs-window v-model="automationTabs[item.id]">
+                    <v-tabs-window-item value="general">
+                      <v-row>
+                        <v-col cols="12" md="8">
+                          <v-text-field v-if="item.isSystem || !ctx.canEditConfig()" :model-value="item.displayName" :label="i18n.agentStudioName" variant="outlined" density="comfortable" readonly hide-details></v-text-field>
+                          <v-text-field v-else v-model="draftForAutomation(item).displayName" :label="i18n.agentStudioName" variant="outlined" density="comfortable" hide-details :data-aid="'agentstudio_automation_name_' + item.id"></v-text-field>
+                        </v-col>
+                        <!-- Read-only: the server refuses kind changes. -->
+                        <v-col cols="12" md="4">
+                          <v-text-field :model-value="automationKindLabel(item.automationKind)" :label="i18n.kind" variant="outlined" density="comfortable" readonly hide-details></v-text-field>
+                        </v-col>
+                        <v-col cols="12" md="6">
+                          <v-select v-model="draftForAutomation(item).agent" :items="automationAgentChoices(item)" :label="i18n.agentStudioAutomationAgent" variant="outlined" density="comfortable" prepend-inner-icon="fa-user-tie" :readonly="!ctx.canEditConfig()" :hint="i18n.agentStudioAutomationAgentHelp" persistent-hint :data-aid="'agentstudio_automation_agent_' + item.id"></v-select>
+                        </v-col>
+                        <v-col cols="12" md="6">
+                          <v-text-field v-model.number="draftForAutomation(item).intervalSeconds" type="number" min="1" :label="i18n.agentStudioAutomationInterval" :suffix="i18n.secondsLabel" variant="outlined" density="comfortable" prepend-inner-icon="fa-clock" :readonly="!ctx.canEditConfig()" :hint="automationIntervalHelp()" persistent-hint :data-aid="'agentstudio_automation_interval_' + item.id"></v-text-field>
+                        </v-col>
+                        <!-- A built-in's userId is its first saver, not a creator. -->
+                        <v-col v-if="!item.isSystem && item.userId" cols="12" md="6">
+                          <v-text-field :model-value="userLabel(item.userId)" :label="i18n.agentStudioAutomationCreatedBy" variant="outlined" density="comfortable" prepend-inner-icon="fa-user" readonly persistent-hint
+                            :hint="i18n.agentStudioAutomationCreatedByHelp" :data-aid="'agentstudio_automation_creator_' + item.id"></v-text-field>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="settings">
+                      <v-alert v-if="!automationKind(item.automationKind)" type="warning" variant="tonal" density="compact" icon="fa-info" :data-aid="'agentstudio_automation_kind_unknown_' + item.id">{{ i18n.agentStudioAutomationKindUnknown }}</v-alert>
+                      <v-row v-else>
+                        <v-col v-for="field in automationKindFields(item.automationKind)" :key="field.key" cols="12" :md="field.type === 'integer' || field.type === 'number' ? 6 : 12">
+                          <automation-param-field :field="field" :params="draftForAutomation(item).params" :readonly="item.isSystem || !ctx.canEditConfig()"></automation-param-field>
+                        </v-col>
+                      </v-row>
+                    </v-tabs-window-item>
+
+                    <v-tabs-window-item value="activity">
+                      <v-row class="mb-2">
+                        <v-col cols="12" md="6">
+                          <v-text-field :model-value="automationLastRun(item)" :label="i18n.agentStudioAutomationLastRun" variant="outlined" density="comfortable" readonly hide-details></v-text-field>
+                        </v-col>
+                        <v-col cols="12" md="6">
+                          <v-text-field :model-value="automationNextRun(item) || i18n.never" :label="i18n.agentStudioAutomationNextRun" variant="outlined" density="comfortable" readonly hide-details></v-text-field>
+                        </v-col>
+                      </v-row>
+                      <div v-if="automationBacklog(item).length" class="d-flex align-center flex-wrap ga-2 mb-3" :data-aid="'agentstudio_automation_backlog_' + item.id">
+                        <v-chip v-for="entry in automationBacklog(item)" :key="entry.state" size="small" variant="tonal">{{ automationStatusLabel(entry.state) }}: {{ entry.count }}</v-chip>
+                      </div>
+                      <!-- Slots, not raw <tr>/<td>, which would close the enclosing expanded-row cell. -->
+                      <v-data-table v-if="automationHistory(item).runs.length" :headers="runHeaders" :items="automationHistory(item).runs" item-value="id" density="compact" :items-per-page-options="ctx.itemsPerPageOptions" v-model:items-per-page="runItemsPerPage" class="agentstudio-runs" :data-aid="'agentstudio_automation_runs_' + item.id">
+                        <template #item.starttime="{ value }">{{ value ? $root.formatDateTime(value) : '' }}</template>
+                        <template #item.startedby="{ item: run }">{{ runStartedByLabel(run) }}</template>
+                        <template #item.done="{ item: run }">{{ runItemCount(run, 'done') }}</template>
+                        <template #item.failed="{ item: run }">{{ runItemCount(run, 'failed') }}</template>
+                        <template #item.state="{ item: run }">
+                          <v-chip size="x-small" :color="automationStatusColor(run.state)" :variant="automationStatusColor(run.state) ? 'flat' : 'tonal'" :title="run.error || ''">{{ runOutcomeLabel(run) }}</v-chip>
+                        </template>
+                        <template #item.actions="{ item: run }">
+                          <v-btn icon variant="text" size="small" class="no-print" :to="runMonitorLink(run)" :title="i18n.agentStudioViewInAgentMonitor" :aria-label="i18n.agentStudioViewInAgentMonitor" :data-aid="'agentstudio_automation_run_monitor_' + run.id">
+                            <v-icon class="theme-icon">fa-display</v-icon>
+                          </v-btn>
+                        </template>
+                      </v-data-table>
+                      <div v-else-if="automationRuns[item.id] && !automationRuns[item.id].loading" class="text-body-small text-medium-emphasis">{{ i18n.agentStudioAutomationRunsEmpty }}</div>
+                      <div v-if="automationHistory(item).hasMore" class="text-xs-center pt-2">
+                        <v-btn v-text="i18n.loadMore" color="text_button" :loading="automationHistory(item).loading" @click.stop="loadAutomationRuns(item, true)" :data-aid="'agentstudio_automation_runs_more_' + item.id"></v-btn>
+                      </div>
+                    </v-tabs-window-item>
+                  </v-tabs-window>
+                </v-card-text>
+                <v-divider></v-divider>
+                <v-card-actions class="px-4">
+                  <v-btn v-if="!ctx.automationsReadOnly && automationKind(item.automationKind) && ctx.canEditConfig()" variant="text" color="primary" @click.stop="duplicateAutomation(item)" :data-aid="'agentstudio_automation_duplicate_' + item.id">{{ i18n.duplicate }}</v-btn>
+                  <v-btn v-if="!item.isSystem && ctx.canEditConfig()" variant="text" color="error" @click.stop="ctx.confirmDelete('automation', item, () => removeAutomation(item))" :data-aid="'agentstudio_automation_delete_' + item.id">{{ i18n.delete }}</v-btn>
+                  <v-spacer></v-spacer>
+                  <v-btn v-if="ctx.canEditConfig()" variant="text" :color="automationDirty(item) && automationValid(draftForAutomation(item)) ? 'primary' : ''" :disabled="!automationDirty(item) || !automationValid(draftForAutomation(item))" @click.stop="saveAutomation(item)" :data-aid="'agentstudio_automation_save_' + item.id">{{ i18n.save }}</v-btn>
+                </v-card-actions>
+              </v-card>
+            </div>
+          </td>
+        </tr>
+      </template>
+    </v-data-table>
+  </v-col>
+</v-row>
