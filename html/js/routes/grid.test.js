@@ -131,6 +131,10 @@ test('formatNode', () => {
 	node = comp.formatNode(node);
 
 	expect(node.containers).toStrictEqual([{"Name": "a"}, {"Name": "b"}, {"Name": "c"}]);
+
+	// Node metrics are shown via the in-SOC metrics modal; formatNode must not
+	// attach a link to an external metrics dashboard.
+	expect(node.dashboardLink).toBeUndefined();
 });
 
 test('formatNode_MissingContainers', () => {
@@ -300,14 +304,6 @@ test('hasEventstore', () => {
 
 	item = {containers: [{Name: 'so-something'}, {Name: 'so-nope'}, {Name: 'so-another'}]};
 	expect(comp.hasEventstore(item)).toBe(false);
-});
-
-test('hasMetricstore', () => {
-	var item = {containers: [{Name: 'so-something'}, {Name: 'so-influxdb'}, {Name: 'so-another'}]};
-	expect(comp.hasMetricstore(item)).toBe(true);
-
-	item = {containers: [{Name: 'so-something'}, {Name: 'so-nope'}, {Name: 'so-another'}]};
-	expect(comp.hasMetricstore(item)).toBe(false);
 });
 
 test('hasQueuestore', () => {

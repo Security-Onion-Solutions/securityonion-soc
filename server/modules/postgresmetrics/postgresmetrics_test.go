@@ -10,6 +10,7 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/postgresmetrics/database"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type MockRow struct {
@@ -240,7 +242,7 @@ func TestPostgresMetrics_UpdateNodeMetrics_And_GetGridEps(t *testing.T) {
 					{"host1", "eth1", 2000000.0, 0.0, 5.0},
 				}}, nil
 			}
-			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") || contains(sql, "telegraf.influxsize") {
+			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") {
 				return &MockRows{rows: [][]interface{}{{"host1", 1.0}}}, nil
 			}
 			if contains(sql, "telegraf.surirules") {
@@ -474,7 +476,7 @@ func TestPostgresMetrics_UpdateNodeMetrics_MissingRaidTable(t *testing.T) {
 					{"host1", "eth1", 2000000.0, 0.0, 5.0},
 				}}, nil
 			}
-			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") || contains(sql, "telegraf.influxsize") {
+			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") {
 				return &MockRows{rows: [][]interface{}{{"host1", 1.0}}}, nil
 			}
 			if contains(sql, "telegraf.surirules") {
@@ -548,6 +550,67 @@ func TestPostgresMetricsModule_Init_DefaultDashboard(t *testing.T) {
 	assert.Len(t, dash.Panels, len(database.DashboardMetricOrder))
 }
 
+func TestPostgresMetricsModule_Init_UnreachableDatabase(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+
+	mod := NewPostgresMetricsModule(nil)
+	err = mod.Init(map[string]interface{}{
+		"host":     "127.0.0.1",
+		"port":     float64(port),
+		"database": "so_telegraf",
+		"user":     "nobody",
+		"password": "nopass",
+		"sslMode":  "disable",
+	})
+	require.NoError(t, err)
+	defer mod.Stop()
+
+	require.NotNil(t, mod.telegrafDBConn)
+	require.NotNil(t, mod.metricsStore)
+	assert.Error(t, mod.telegrafDBConn.Exec(context.Background(), "SELECT 1"))
+
+	// Stopping after an unreachable Init must shut down cleanly, without panicking.
+	assert.NoError(t, mod.Stop())
+	assert.False(t, mod.IsRunning())
+}
+
+// TestPostgresMetricsModule_Init_InvalidDatabaseConfig verifies that an
+// unparsable metrics database configuration is rejected during Init, before
+// any connection is attempted.
+func TestPostgresMetricsModule_Init_InvalidDatabaseConfig(t *testing.T) {
+	mod := NewPostgresMetricsModule(nil)
+
+	err := mod.Init(map[string]interface{}{
+		"host":     "127.0.0.1",
+		"port":     float64(5432),
+		"database": "so_telegraf",
+		"user":     "nobody",
+		"password": "nopass",
+		"sslMode":  "bogus",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to configure metrics database")
+	assert.Nil(t, mod.telegrafDBConn)
+	assert.Nil(t, mod.metricsStore)
+	assert.NoError(t, mod.Stop())
+}
+
+// TestPostgresMetricsModule_Init_NoDatabaseHost verifies that Init succeeds
+// without a metrics database host and without a server-side DB connection,
+// leaving the module safe to stop.
+func TestPostgresMetricsModule_Init_NoDatabaseHost(t *testing.T) {
+	mod := NewPostgresMetricsModule(nil)
+
+	err := mod.Init(map[string]interface{}{})
+	require.NoError(t, err)
+	assert.Nil(t, mod.telegrafDBConn)
+	assert.Nil(t, mod.metricsStore)
+	assert.NoError(t, mod.Stop())
+}
+
 func TestPostgresMetricsModule_Start_Stop_EvaluationLoop(t *testing.T) {
 	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
 	mod := NewPostgresMetricsModule(srv)
@@ -617,7 +680,6 @@ func fillAllCacheMaps(pm *PostgresMetrics, host string) {
 	pm.suriRulesStatus[host] = "ok"
 	pm.redisQueueSize[host] = 1
 	pm.diskUsedElasticGB[host] = 1
-	pm.diskUsedInfluxDbGB[host] = 1
 	pm.highstateAgeSeconds[host] = 1
 	pm.fpsEnabled[host] = 0
 	pm.lksEnabled[host] = 0

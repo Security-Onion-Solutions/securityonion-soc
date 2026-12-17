@@ -347,11 +347,6 @@
 															<dd :class="areMetricsCurrent(item) ? 'filter value' : 'filter value stale'" id="node_diskElastic">{{ formatDecimal1(item.diskUsedElasticGB) }} {{ i18n.gigabytes }}</dd>
 														</template>
 
-														<template v-if="item.metricsEnabled && hasMetricstore(item)">
-															<dt class="filter label">{{ i18n.diskUsageInfluxDb }}:</dt>
-															<dd :class="areMetricsCurrent(item) ? 'filter value' : 'filter value stale'" id="node_diskInflux">{{ formatDecimal1(item.diskUsedInfluxDbGB) }} {{ i18n.gigabytes }}</dd>
-														</template>
-
 														<template v-if="item.metricsEnabled && canTest(item)">
 															<dt class="filter label">{{ i18n.pcapRetention }}:</dt>
 															<dd :class="areMetricsCurrent(item) ? 'filter value' : 'filter value stale'" id="node_pcapRetention">{{ formatDecimal1(item.pcapDays) }} {{ i18n.days }}</dd>
@@ -395,9 +390,6 @@
 													</dl>
 													<div class="text-justify">
 														<v-btn v-if="item.historicalMetricsEnabled" id="dashboard-link" icon variant="text" size="small" :title="i18n.metricsNodeDashboard" @click="showNodeMetrics(item.id)" :disabled="$root.isNodeInSubgrid(item)" class="theme-text" data-aid="grid_node_nav_metrics" :aria-label="i18n.metricsNodeDashboard">
-															<v-icon class="theme-icon">fa-chart-line</v-icon>
-														</v-btn>
-														<v-btn v-else-if="item.metricsEnabled" id="dashboard-link" icon variant="text" size="small" :title="i18n.nodeDashboard" :href="item.dashboardLink" :target="$root.target('influxdb')" :disabled="$root.isNodeInSubgrid(item)" class="theme-text" data-aid="grid_node_nav_influx" :aria-label="i18n.nodeDashboard">
 															<v-icon class="theme-icon">fa-chart-line</v-icon>
 														</v-btn>
 														<v-btn v-if="canTest(item)" id="test-minion" icon variant="text" size="small" :title="i18n.nodeTest" @click="showTestConfirm(item)" class="theme-text" data-aid="grid_node_test" :aria-label="i18n.nodeTest">

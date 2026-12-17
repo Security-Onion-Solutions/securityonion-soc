@@ -2818,3 +2818,14 @@ describe('removeAlarmStates', () => {
     expect(app.updateStatus).not.toHaveBeenCalled();
   });
 });
+
+test('metrics dashboard url helper and i18n keys removed', () => {
+  // The Grid page renders node metrics itself, so the metrics-store URL
+  // helper and its related tool/storage translations must not come back.
+  expect(app.getMetricsUrl).toBeUndefined();
+  expect(_i18n.diskUsageInfluxDb).toBeUndefined();
+  expect(_i18n.nodeDashboard).toBeUndefined();
+  expect(_i18n.toolInfluxDb).toBeUndefined();
+  expect(_i18n.toolInfluxDbHelp).toBeUndefined();
+  expect(_i18n.passwordInstructions).toBe('Update your password using the fields below.');
+});

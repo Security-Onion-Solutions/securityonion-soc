@@ -269,6 +269,13 @@ func TestAlarmstore_EvaluateAlarms_SkipsUnreportedMetric(t *testing.T) {
 			expected: []string{"sensor"},
 		},
 		{
+			name:     "an alarm on a removed metric is skipped",
+			alarm:    testAlarm("influx", "influxdb_size", "influxdb_size", "gt", "0"),
+			nodes:    []*model.Node{{Id: "manager"}},
+			reported: map[string][]string{"manager": {"influxdb_size"}},
+			expected: []string{},
+		},
+		{
 			name: "a node id alarm on a node that never reported the metric is skipped",
 			alarm: func() model.Alarm {
 				alarm := testAlarm("node", "pcap_retention", "pcap_retention", "lt", "1")

@@ -78,9 +78,16 @@ func (mod *PostgresMetricsModule) Init(cfg module.ModuleConfig) error {
 			SSLMode:  module.GetStringDefault(cfg, "sslMode", "allow"),
 		}
 
-		dbConn, err := postgres.Open(context.Background(), dbCfg)
+		dbConn, err := postgres.OpenLazy(context.Background(), dbCfg)
 		if err != nil {
-			return fmt.Errorf("postgresmetrics module: failed to connect to metrics database: %w", err)
+			return fmt.Errorf("postgresmetrics module: failed to configure metrics database: %w", err)
+		}
+		// SOC must still start when the metrics database is down; the pool reconnects on later queries.
+		if err := dbConn.Ping(context.Background()); err != nil {
+			log.WithError(err).WithFields(log.Fields{
+				"metricsDbHost": dbCfg.Host,
+				"metricsDbPort": dbCfg.Port,
+			}).Warn("postgresmetrics module: metrics database is unreachable")
 		}
 
 		mod.telegrafDBConn = dbConn
