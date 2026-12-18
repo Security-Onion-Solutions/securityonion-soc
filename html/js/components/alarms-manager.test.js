@@ -169,10 +169,11 @@ test('showEditAlarm populates form with existing alarm', () => {
   expect(comp.form.note).toBe('Memory is exhausted');
 });
 
-test('showEditAlarm resets a metric key the metric no longer offers', () => {
+test('showEditAlarm resets a non-empty metric key the metric no longer offers', () => {
   comp.metrics = [
     { metric: 'eps', keys: ['consumption_eps'] },
     { metric: 'disk', keys: ['disk_used_root', 'disk_used_nsm'] },
+    { metric: 'net', keys: ['traffic_man_in', 'traffic_man_out', 'traffic_mon_in'] },
   ];
 
   comp.showEditAlarm({ id: 'alarm-1', metric: 'eps', metricKey: 'production_eps' });
@@ -181,31 +182,45 @@ test('showEditAlarm resets a metric key the metric no longer offers', () => {
   comp.showEditAlarm({ id: 'alarm-2', metric: 'disk', metricKey: 'disk_used_nsm' });
   expect(comp.form.metricKey).toBe('disk_used_nsm');
 
+  // no key was ever saved: nothing to reset, the dialog shows the empty key
   comp.showEditAlarm({ id: 'alarm-3', metric: 'eps' });
-  expect(comp.form.metricKey).toBe('consumption_eps');
+  expect(comp.form.metricKey).toBe('');
 
   comp.showEditAlarm({ id: 'alarm-4', metric: 'failed_events', metricKey: 'failed_events' });
   expect(comp.form.metricKey).toBe('failed_events');
+
+  // a net alarm saved with a key that no longer exists still falls back to the first key
+  comp.showEditAlarm({ id: 'alarm-5', metric: 'net', metricKey: 'traffic_bogus' });
+  expect(comp.form.metricKey).toBe('traffic_man_in');
 });
 
-test('showEditAlarm defaults the key of a multi-key metric and keeps the saved key when the metric offers no keys', () => {
+test('showEditAlarm keeps an empty metric key and keeps the saved key when the metric offers no keys', () => {
   comp.metrics = [
+    { metric: 'net', keys: ['traffic_man_in', 'traffic_man_out', 'traffic_mon_in'] },
     { metric: 'disk', keys: ['disk_used_root', 'disk_used_nsm'] },
   ];
 
-  comp.showEditAlarm({ id: 'alarm-1', metric: 'disk', metricKey: '' });
-  expect(comp.form.metricKey).toBe('disk_used_root');
+  // an empty net key means monitor-in traffic, so it must survive the edit
+  comp.showEditAlarm({ id: 'alarm-1', metric: 'net', metricKey: '' });
+  expect(comp.form.metricKey).toBe('');
+
+  comp.showEditAlarm({ id: 'alarm-2', metric: 'net', metricKey: undefined });
+  expect(comp.form.metricKey).toBe('');
+
+  // the same holds for any other multi-key metric
+  comp.showEditAlarm({ id: 'alarm-3', metric: 'disk', metricKey: '' });
+  expect(comp.form.metricKey).toBe('');
 
   comp.metrics = [];
-  comp.showEditAlarm({ id: 'alarm-2', metric: 'disk', metricKey: 'disk_used_nsm' });
+  comp.showEditAlarm({ id: 'alarm-4', metric: 'disk', metricKey: 'disk_used_nsm' });
   expect(comp.form.metricKey).toBe('disk_used_nsm');
 
   comp.metrics = [{ metric: 'net', keys: [] }];
-  comp.showEditAlarm({ id: 'alarm-3', metric: 'net', metricKey: 'traffic_mon_in' });
+  comp.showEditAlarm({ id: 'alarm-5', metric: 'net', metricKey: 'traffic_mon_in' });
   expect(comp.form.metricKey).toBe('traffic_mon_in');
 
   comp.metrics = undefined;
-  comp.showEditAlarm({ id: 'alarm-4', metric: 'eps', metricKey: 'production_eps' });
+  comp.showEditAlarm({ id: 'alarm-6', metric: 'eps', metricKey: 'production_eps' });
   expect(comp.form.metricKey).toBe('production_eps');
 });
 
