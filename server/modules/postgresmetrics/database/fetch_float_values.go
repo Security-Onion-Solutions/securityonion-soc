@@ -14,7 +14,7 @@ import (
 	"github.com/apex/log"
 )
 
-func (s *Store) FetchFloatValues(ctx context.Context, table, field, tagField, tagVal string, startTime time.Time, multiplier ...float64) map[string]float64 {
+func (s *Store) FetchFloatValues(ctx context.Context, table, field, tagField, tagVal string, startTime time.Time, multiplier ...float64) (map[string]float64, error) {
 	res := make(map[string]float64)
 	mult := 1.0
 	if len(multiplier) > 0 {
@@ -42,7 +42,10 @@ func (s *Store) FetchFloatValues(ctx context.Context, table, field, tagField, ta
 	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		s.handleQueryError(err, "FetchFloatValues")
-		return res
+		if s.isMissingRelationError(err) {
+			return res, nil
+		}
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -55,6 +58,10 @@ func (s *Store) FetchFloatValues(ctx context.Context, table, field, tagField, ta
 			log.Warnf("Postgres metrics: FetchFloatValues scan failed: %v", err)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		s.handleQueryError(err, "FetchFloatValues rows")
+		return nil, err
+	}
 	log.Debugf("Postgres metrics: FetchFloatValues query returned %d results", len(res))
-	return res
+	return res, nil
 }

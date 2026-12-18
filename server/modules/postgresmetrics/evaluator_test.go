@@ -170,7 +170,6 @@ func TestExtractMetricValue(t *testing.T) {
 	node.GmdEnabled = 1
 	node.LksEnabled = 1
 	node.FpsEnabled = 1
-	node.FailedEvents = 10
 	node.DiskUsedInfluxDbGB = 2.5
 
 	val, found, _ = postgresmetrics.ExtractMetricValue(node, "suri_rules_loaded", "")
@@ -204,10 +203,6 @@ func TestExtractMetricValue(t *testing.T) {
 	val, found, _ = postgresmetrics.ExtractMetricValue(node, "fps_enabled", "")
 	assert.True(t, found)
 	assert.Equal(t, true, val)
-
-	val, found, _ = postgresmetrics.ExtractMetricValue(node, "failed_events", "")
-	assert.True(t, found)
-	assert.Equal(t, float64(10), val)
 
 	val, found, _ = postgresmetrics.ExtractMetricValue(node, "influxdb_size", "")
 	assert.True(t, found)
@@ -245,6 +240,14 @@ func TestDefaultAlarmMetrics(t *testing.T) {
 
 	_, found = postgresmetrics.GetAlarmMetricInfo("non_existent_metric")
 	assert.False(t, found)
+
+	_, found = postgresmetrics.GetAlarmMetricInfo("failed_events")
+	assert.False(t, found)
+
+	info, found = postgresmetrics.GetAlarmMetricInfo("eps")
+	assert.True(t, found)
+	assert.Equal(t, []string{"consumption_eps"}, info.Keys)
+	assert.Equal(t, []string{"metricsConsumptionEps"}, info.LabelKeys)
 }
 
 func TestLookupAlarmMetric(t *testing.T) {
@@ -360,6 +363,7 @@ func TestExtractMetricValue_ReportedKey(t *testing.T) {
 		TrafficMonInMbs:  3,
 		TrafficManInMbs:  4,
 		TrafficManOutMbs: 5,
+		ConsumptionEps:   12,
 	}
 
 	tests := []struct {
@@ -411,9 +415,8 @@ func TestExtractMetricValue_ReportedKey(t *testing.T) {
 		{"node_status", "", "", ""},
 		{"connection_status", "", "", ""},
 		{"process_status", "", "", ""},
-		{"eps", "consumption_eps", 0.0, ""},
-		{"eps", "production_eps", 0.0, ""},
-		{"failed_events", "", 0.0, ""},
+		{"eps", "", 12.0, "consumption_eps"},
+		{"eps", "consumption_eps", 12.0, "consumption_eps"},
 		{"gmd_enabled", "", false, ""},
 	}
 
@@ -431,4 +434,11 @@ func TestExtractMetricValue_ReportedKey(t *testing.T) {
 	_, found, key = postgresmetrics.ExtractMetricValue(node, "unknown_metric", "")
 	assert.False(t, found)
 	assert.Empty(t, key)
+
+	for _, removed := range [][2]string{{"eps", "production_eps"}, {"failed_events", ""}, {"failed_events", "failed_events"}} {
+		val, found, key := postgresmetrics.ExtractMetricValue(node, removed[0], removed[1])
+		assert.False(t, found, "%s/%s", removed[0], removed[1])
+		assert.Nil(t, val)
+		assert.Empty(t, key)
+	}
 }
