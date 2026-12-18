@@ -23,6 +23,9 @@ const DEFAULT_CACHE_EXPIRATION_MS = 30000
 const DEFAULT_MAX_METRIC_AGE_SECONDS = 1200
 const DEFAULT_ALARM_EVALUATION_INTERVAL = 30 * time.Second
 
+// Bounds the startup ping so an unresponsive metrics database cannot stall SOC startup.
+const METRICS_DB_PING_TIMEOUT = 10 * time.Second
+
 type PostgresMetricsModule struct {
 	config             module.ModuleConfig
 	server             *server.Server
@@ -83,11 +86,14 @@ func (mod *PostgresMetricsModule) Init(cfg module.ModuleConfig) error {
 			return fmt.Errorf("postgresmetrics module: failed to configure metrics database: %w", err)
 		}
 		// SOC must still start when the metrics database is down; the pool reconnects on later queries.
-		if err := dbConn.Ping(context.Background()); err != nil {
+		pingCtx, cancelPing := context.WithTimeout(context.Background(), METRICS_DB_PING_TIMEOUT)
+		err = dbConn.Ping(pingCtx)
+		cancelPing()
+		if err != nil {
 			log.WithError(err).WithFields(log.Fields{
 				"metricsDbHost": dbCfg.Host,
 				"metricsDbPort": dbCfg.Port,
-			}).Warn("postgresmetrics module: metrics database is unreachable")
+			}).Warn("postgresmetrics module: failed to connect to metrics database")
 		}
 
 		mod.telegrafDBConn = dbConn

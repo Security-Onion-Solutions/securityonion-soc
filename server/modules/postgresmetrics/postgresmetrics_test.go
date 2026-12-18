@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/apex/log"
 	"github.com/security-onion-solutions/securityonion-soc/db"
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
@@ -575,6 +576,79 @@ func TestPostgresMetricsModule_Init_UnreachableDatabase(t *testing.T) {
 	// Stopping after an unreachable Init must shut down cleanly, without panicking.
 	assert.NoError(t, mod.Stop())
 	assert.False(t, mod.IsRunning())
+}
+
+// metricsLogCapturer collects entries passed to the apex default logger so
+// tests can assert warning text and fields without scraping output.
+type metricsLogCapturer struct {
+	entries []*log.Entry
+}
+
+func (c *metricsLogCapturer) HandleLog(e *log.Entry) error {
+	c.entries = append(c.entries, e)
+	return nil
+}
+
+// captureMetricsLogs redirects the default logger for the duration of fn and
+// returns everything it logged.
+func captureMetricsLogs(fn func()) []*log.Entry {
+	capturer := &metricsLogCapturer{}
+	if logger, ok := log.Log.(*log.Logger); ok {
+		origHandler, origLevel := logger.Handler, logger.Level
+		logger.Handler, logger.Level = capturer, log.DebugLevel
+		defer func() { logger.Handler, logger.Level = origHandler, origLevel }()
+	}
+	fn()
+	return capturer.entries
+}
+
+// An unreachable metrics database must produce exactly one Warn naming the
+// connection failure, with specific fields for troubleshooting, and must not
+// fail Init.
+func TestPostgresMetricsModule_Init_UnreachableDatabaseLogsWarning(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+
+	mod := NewPostgresMetricsModule(nil)
+
+	var initErr error
+	entries := captureMetricsLogs(func() {
+		initErr = mod.Init(map[string]interface{}{
+			"host":     "127.0.0.1",
+			"port":     float64(port),
+			"database": "so_telegraf",
+			"user":     "nobody",
+			"password": "nopass",
+			"sslMode":  "disable",
+		})
+	})
+	defer mod.Stop()
+	require.NoError(t, initErr)
+
+	var warnings []*log.Entry
+	for _, entry := range entries {
+		if entry.Message == "postgresmetrics module: failed to connect to metrics database" {
+			warnings = append(warnings, entry)
+		}
+		// The warning must not blame unreachability: bad credentials and TLS
+		// errors also land here and are not a network problem.
+		assert.NotContains(t, entry.Message, "unreachable")
+	}
+	require.Len(t, warnings, 1)
+	assert.Equal(t, log.WarnLevel, warnings[0].Level)
+	assert.Equal(t, "127.0.0.1", warnings[0].Fields.Get("metricsDbHost"))
+	assert.Equal(t, port, warnings[0].Fields.Get("metricsDbPort"))
+	assert.NotEmpty(t, warnings[0].Fields.Get("error"), "the underlying error must be logged for troubleshooting")
+}
+
+// The startup ping must stay bounded so an unresponsive metrics database
+// cannot stall SOC startup, while still allowing a healthy database on a
+// loaded host time to answer.
+func TestPostgresMetricsModule_MetricsDbPingTimeoutBounded(t *testing.T) {
+	assert.Greater(t, int64(METRICS_DB_PING_TIMEOUT), int64(0))
+	assert.LessOrEqual(t, int64(METRICS_DB_PING_TIMEOUT), int64(30*time.Second))
 }
 
 // TestPostgresMetricsModule_Init_InvalidDatabaseConfig verifies that an

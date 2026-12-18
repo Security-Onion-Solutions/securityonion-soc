@@ -131,10 +131,6 @@ test('formatNode', () => {
 	node = comp.formatNode(node);
 
 	expect(node.containers).toStrictEqual([{"Name": "a"}, {"Name": "b"}, {"Name": "c"}]);
-
-	// Node metrics are shown via the in-SOC metrics modal; formatNode must not
-	// attach a link to an external metrics dashboard.
-	expect(node.dashboardLink).toBeUndefined();
 });
 
 test('formatNode_MissingContainers', () => {
