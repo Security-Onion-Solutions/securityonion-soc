@@ -171,7 +171,6 @@ func TestExtractMetricValue(t *testing.T) {
 	node.LksEnabled = 1
 	node.FpsEnabled = 1
 	node.FailedEvents = 10
-	node.DiskUsedInfluxDbGB = 2.5
 
 	val, found, _ = postgresmetrics.ExtractMetricValue(node, "suri_rules_loaded", "")
 	assert.True(t, found)
@@ -209,9 +208,8 @@ func TestExtractMetricValue(t *testing.T) {
 	assert.True(t, found)
 	assert.Equal(t, float64(10), val)
 
-	val, found, _ = postgresmetrics.ExtractMetricValue(node, "influxdb_size", "")
-	assert.True(t, found)
-	assert.Equal(t, 2.5, val)
+	_, found, _ = postgresmetrics.ExtractMetricValue(node, "influxdb_size", "")
+	assert.False(t, found)
 
 	_, found, _ = postgresmetrics.ExtractMetricValue(node, "unknown_metric", "")
 	assert.False(t, found)
@@ -244,6 +242,9 @@ func TestDefaultAlarmMetrics(t *testing.T) {
 	assert.Equal(t, "container", info.Scope)
 
 	_, found = postgresmetrics.GetAlarmMetricInfo("non_existent_metric")
+	assert.False(t, found)
+
+	_, found = postgresmetrics.GetAlarmMetricInfo("influxdb_size")
 	assert.False(t, found)
 }
 
@@ -375,7 +376,6 @@ func TestExtractMetricValue_ReportedKey(t *testing.T) {
 		{"io_wait", "", 0.0, "io_wait"},
 		{"system_uptime", "", 0.0, "system_uptime"},
 		{"elasticsearch_size", "", 0.0, "elasticsearch_size"},
-		{"influxdb_size", "", 0.0, "influxdb_size"},
 		{"redis_queue", "", 0.0, "redis_queue"},
 		{"pcap_retention", "", 0.0, "pcap_retention"},
 		{"capture_loss", "", 0.0, "zeek_capture_loss"},

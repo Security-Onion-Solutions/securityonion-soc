@@ -10,15 +10,18 @@ import (
 	"context"
 	"embed"
 	"errors"
+	"net"
 	"testing"
 	"time"
 
+	"github.com/apex/log"
 	"github.com/security-onion-solutions/securityonion-soc/db"
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
 	"github.com/security-onion-solutions/securityonion-soc/server"
 	"github.com/security-onion-solutions/securityonion-soc/server/modules/postgresmetrics/database"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type MockRow struct {
@@ -240,7 +243,7 @@ func TestPostgresMetrics_UpdateNodeMetrics_And_GetGridEps(t *testing.T) {
 					{"host1", "eth1", 2000000.0, 0.0, 5.0},
 				}}, nil
 			}
-			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") || contains(sql, "telegraf.influxsize") {
+			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") {
 				return &MockRows{rows: [][]interface{}{{"host1", 1.0}}}, nil
 			}
 			if contains(sql, "telegraf.surirules") {
@@ -474,7 +477,7 @@ func TestPostgresMetrics_UpdateNodeMetrics_MissingRaidTable(t *testing.T) {
 					{"host1", "eth1", 2000000.0, 0.0, 5.0},
 				}}, nil
 			}
-			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") || contains(sql, "telegraf.influxsize") {
+			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") {
 				return &MockRows{rows: [][]interface{}{{"host1", 1.0}}}, nil
 			}
 			if contains(sql, "telegraf.surirules") {
@@ -548,6 +551,140 @@ func TestPostgresMetricsModule_Init_DefaultDashboard(t *testing.T) {
 	assert.Len(t, dash.Panels, len(database.DashboardMetricOrder))
 }
 
+func TestPostgresMetricsModule_Init_UnreachableDatabase(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+
+	mod := NewPostgresMetricsModule(nil)
+	err = mod.Init(map[string]interface{}{
+		"host":     "127.0.0.1",
+		"port":     float64(port),
+		"database": "so_telegraf",
+		"user":     "nobody",
+		"password": "nopass",
+		"sslMode":  "disable",
+	})
+	require.NoError(t, err)
+	defer mod.Stop()
+
+	require.NotNil(t, mod.telegrafDBConn)
+	require.NotNil(t, mod.metricsStore)
+	assert.Error(t, mod.telegrafDBConn.Exec(context.Background(), "SELECT 1"))
+
+	// Stopping after an unreachable Init must shut down cleanly, without panicking.
+	assert.NoError(t, mod.Stop())
+	assert.False(t, mod.IsRunning())
+}
+
+// metricsLogCapturer collects entries passed to the apex default logger so
+// tests can assert warning text and fields without scraping output.
+type metricsLogCapturer struct {
+	entries []*log.Entry
+}
+
+func (c *metricsLogCapturer) HandleLog(e *log.Entry) error {
+	c.entries = append(c.entries, e)
+	return nil
+}
+
+// captureMetricsLogs redirects the default logger for the duration of fn and
+// returns everything it logged.
+func captureMetricsLogs(fn func()) []*log.Entry {
+	capturer := &metricsLogCapturer{}
+	if logger, ok := log.Log.(*log.Logger); ok {
+		origHandler, origLevel := logger.Handler, logger.Level
+		logger.Handler, logger.Level = capturer, log.DebugLevel
+		defer func() { logger.Handler, logger.Level = origHandler, origLevel }()
+	}
+	fn()
+	return capturer.entries
+}
+
+// An unreachable metrics database must produce exactly one Warn naming the
+// connection failure, with specific fields for troubleshooting, and must not
+// fail Init.
+func TestPostgresMetricsModule_Init_UnreachableDatabaseLogsWarning(t *testing.T) {
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := listener.Addr().(*net.TCPAddr).Port
+	require.NoError(t, listener.Close())
+
+	mod := NewPostgresMetricsModule(nil)
+
+	var initErr error
+	entries := captureMetricsLogs(func() {
+		initErr = mod.Init(map[string]interface{}{
+			"host":     "127.0.0.1",
+			"port":     float64(port),
+			"database": "so_telegraf",
+			"user":     "nobody",
+			"password": "nopass",
+			"sslMode":  "disable",
+		})
+	})
+	defer mod.Stop()
+	require.NoError(t, initErr)
+
+	var warnings []*log.Entry
+	for _, entry := range entries {
+		if entry.Message == "postgresmetrics module: failed to connect to metrics database" {
+			warnings = append(warnings, entry)
+		}
+		// The warning must not blame unreachability: bad credentials and TLS
+		// errors also land here and are not a network problem.
+		assert.NotContains(t, entry.Message, "unreachable")
+	}
+	require.Len(t, warnings, 1)
+	assert.Equal(t, log.WarnLevel, warnings[0].Level)
+	assert.Equal(t, "127.0.0.1", warnings[0].Fields.Get("metricsDbHost"))
+	assert.Equal(t, port, warnings[0].Fields.Get("metricsDbPort"))
+	assert.NotEmpty(t, warnings[0].Fields.Get("error"), "the underlying error must be logged for troubleshooting")
+}
+
+// The startup ping must stay bounded so an unresponsive metrics database
+// cannot stall SOC startup, while still allowing a healthy database on a
+// loaded host time to answer.
+func TestPostgresMetricsModule_MetricsDbPingTimeoutBounded(t *testing.T) {
+	assert.Greater(t, int64(METRICS_DB_PING_TIMEOUT), int64(0))
+	assert.LessOrEqual(t, int64(METRICS_DB_PING_TIMEOUT), int64(30*time.Second))
+}
+
+// TestPostgresMetricsModule_Init_InvalidDatabaseConfig verifies that an
+// unparsable metrics database configuration is rejected during Init, before
+// any connection is attempted.
+func TestPostgresMetricsModule_Init_InvalidDatabaseConfig(t *testing.T) {
+	mod := NewPostgresMetricsModule(nil)
+
+	err := mod.Init(map[string]interface{}{
+		"host":     "127.0.0.1",
+		"port":     float64(5432),
+		"database": "so_telegraf",
+		"user":     "nobody",
+		"password": "nopass",
+		"sslMode":  "bogus",
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to configure metrics database")
+	assert.Nil(t, mod.telegrafDBConn)
+	assert.Nil(t, mod.metricsStore)
+	assert.NoError(t, mod.Stop())
+}
+
+// TestPostgresMetricsModule_Init_NoDatabaseHost verifies that Init succeeds
+// without a metrics database host and without a server-side DB connection,
+// leaving the module safe to stop.
+func TestPostgresMetricsModule_Init_NoDatabaseHost(t *testing.T) {
+	mod := NewPostgresMetricsModule(nil)
+
+	err := mod.Init(map[string]interface{}{})
+	require.NoError(t, err)
+	assert.Nil(t, mod.telegrafDBConn)
+	assert.Nil(t, mod.metricsStore)
+	assert.NoError(t, mod.Stop())
+}
+
 func TestPostgresMetricsModule_Start_Stop_EvaluationLoop(t *testing.T) {
 	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
 	mod := NewPostgresMetricsModule(srv)
@@ -617,7 +754,6 @@ func fillAllCacheMaps(pm *PostgresMetrics, host string) {
 	pm.suriRulesStatus[host] = "ok"
 	pm.redisQueueSize[host] = 1
 	pm.diskUsedElasticGB[host] = 1
-	pm.diskUsedInfluxDbGB[host] = 1
 	pm.highstateAgeSeconds[host] = 1
 	pm.fpsEnabled[host] = 0
 	pm.lksEnabled[host] = 0

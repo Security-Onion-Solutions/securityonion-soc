@@ -12,6 +12,9 @@ import (
 	"github.com/apex/log"
 )
 
+// Configs from earlier releases may still name these modules, so they are skipped rather than fatal.
+var retiredModules = map[string]bool{"influxdb": true}
+
 type ModuleManager struct {
 	enabled     []Module
 	stoppedChan chan string
@@ -42,6 +45,11 @@ func (mgr *ModuleManager) initModules(available map[string]Module, modules Modul
 	var err error
 	initialized := make(map[string]Module)
 	for moduleName, moduleConfig := range modules {
+		if retiredModules[moduleName] {
+			log.WithField("retiredModule", moduleName).Warn("Skipping retired module; remove it from the SOC configuration")
+			continue
+		}
+
 		log.WithField("module", moduleName).Info("Initializing module")
 
 		instance := available[moduleName]

@@ -59,15 +59,29 @@ func (c Config) DSN() string {
 
 // Open connects to Postgres using the given Config and verifies connectivity.
 func Open(ctx context.Context, cfg Config) (*DB, error) {
+	db, err := OpenLazy(ctx, cfg)
+	if err != nil {
+		return nil, err
+	}
+	if err := db.Ping(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("postgres: ping: %w", err)
+	}
+	return db, nil
+}
+
+// OpenLazy creates a connection pool without connecting; connections are made on first use.
+func OpenLazy(ctx context.Context, cfg Config) (*DB, error) {
 	pool, err := pgxpool.New(ctx, cfg.DSN())
 	if err != nil {
 		return nil, fmt.Errorf("postgres: open pool: %w", err)
 	}
-	if err := pool.Ping(ctx); err != nil {
-		pool.Close()
-		return nil, fmt.Errorf("postgres: ping: %w", err)
-	}
 	return &DB{pool: pool}, nil
+}
+
+// Ping verifies that the database is reachable.
+func (db *DB) Ping(ctx context.Context) error {
+	return db.pool.Ping(ctx)
 }
 
 // Close releases all connections in the pool.
