@@ -700,19 +700,19 @@ func TestAlarmstore_GetContainerLookbackDuration(t *testing.T) {
 
 	// When pm maxMetricAgeSeconds > 300 -> 5m
 	pm := postgresmetrics.NewPostgresMetrics(nil)
-	pm.Init(30000, 600)
+	pm.Init(30000, 600, true)
 	srv := &server.Server{Metrics: pm}
 	alarmStore = postgresmetrics.NewAlarmstore(srv, nil)
 	assert.Equal(t, 5*time.Minute, alarmStore.GetContainerLookbackDuration())
 
 	// When pm maxMetricAgeSeconds <= 300 -> maxMetricAgeSeconds - 1
-	pm.Init(30000, 180)
+	pm.Init(30000, 180, true)
 	assert.Equal(t, 179*time.Second, alarmStore.GetContainerLookbackDuration())
 
-	pm.Init(30000, 300)
+	pm.Init(30000, 300, true)
 	assert.Equal(t, 299*time.Second, alarmStore.GetContainerLookbackDuration())
 
-	pm.Init(30000, 60)
+	pm.Init(30000, 60, true)
 	assert.Equal(t, 59*time.Second, alarmStore.GetContainerLookbackDuration())
 }
 

@@ -48,6 +48,7 @@ const (
 	metricKeyHighstateAge        = "highstateAgeSeconds"
 	metricKeyLksEnabled          = "lksEnabled"
 	metricKeyFpsEnabled          = "fpsEnabled"
+	metricKeyConsumptionEps      = "consumption_eps"
 )
 
 var defaultAlarmMetrics = []model.AlarmMetricInfo{
@@ -62,8 +63,7 @@ var defaultAlarmMetrics = []model.AlarmMetricInfo{
 	{Metric: "influxdb_size", TitleKey: "diskUsageInfluxDb", Keys: []string{metricKeyInfluxdbSize}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
 	{Metric: "redis_queue", TitleKey: "metricsRedisQueue", Keys: []string{metricKeyRedisQueue}, LabelKeys: []string{"metricsQueueSize"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
 	{Metric: "pcap_retention", TitleKey: "metricsPcapRetention", Keys: []string{metricKeyPcapRetention}, LabelKeys: []string{"metricsRetentionDays"}, Type: model.AlarmMetricTypeNumeric, Units: "days", Scope: model.AlarmMetricScopeNode},
-	{Metric: "eps", TitleKey: "eps", Keys: []string{"consumption_eps", "production_eps"}, LabelKeys: []string{"metricsConsumptionEps", "metricsProductionEps"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
-	{Metric: "failed_events", TitleKey: "failedEvents", Keys: []string{"failed_events"}, LabelKeys: []string{"failedEvents"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
+	{Metric: "eps", TitleKey: "eps", Keys: []string{metricKeyConsumptionEps}, LabelKeys: []string{"metricsConsumptionEps"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
 	{Metric: "loss", TitleKey: "metricsLoss", Keys: []string{metricKeySuricataLoss, metricKeyZeekLoss}, LabelKeys: []string{"suricataLoss", "zeekLoss"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
 	{Metric: "capture_loss", TitleKey: "metricsCaptureLoss", Keys: []string{metricKeyZeekCaptureLoss}, LabelKeys: []string{"metricsLoss"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
 	{Metric: "net", TitleKey: "metricsNetTraffic", Keys: []string{metricKeyTrafficManIn, metricKeyTrafficManOut, metricKeyTrafficMonIn}, LabelKeys: []string{"metricsTrafficManIn", "metricsTrafficManOut", "metricsTrafficMonIn"}, Type: model.AlarmMetricTypeNumeric, Units: "mbs", Scope: model.AlarmMetricScopeNode},
@@ -373,12 +373,10 @@ func ExtractMetricValue(node *model.Node, metric, key string) (any, bool, string
 	case "pcap_retention":
 		return node.PcapDays, true, metricKeyPcapRetention
 	case "eps":
-		if key == "production_eps" {
-			return float64(node.ProductionEps), true, ""
+		if key != "" && key != metricKeyConsumptionEps {
+			return nil, false, ""
 		}
-		return float64(node.ConsumptionEps), true, ""
-	case "failed_events":
-		return float64(node.FailedEvents), true, ""
+		return float64(node.ConsumptionEps), true, metricKeyConsumptionEps
 	case "loss":
 		if key == metricKeyZeekLoss {
 			return node.ZeekLossPct, true, metricKeyZeekLoss
@@ -428,4 +426,10 @@ func ExtractMetricValue(node *model.Node, metric, key string) (any, bool, string
 	default:
 		return nil, false, ""
 	}
+}
+
+// epsSuppressed reports whether an EPS alarm must not breach on a node because Elastic Agents
+// don't send events to managers while manager ingest is off.
+func epsSuppressed(metric string, node *model.Node, pm *PostgresMetrics) bool {
+	return metric == "eps" && pm != nil && !pm.ManagerIngestEnabled() && node.IsPureManager()
 }

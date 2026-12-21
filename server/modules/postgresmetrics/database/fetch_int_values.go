@@ -14,7 +14,7 @@ import (
 	"github.com/apex/log"
 )
 
-func (s *Store) FetchIntValues(ctx context.Context, table, field, tagField, tagVal string, startTime time.Time) map[string]int {
+func (s *Store) FetchIntValues(ctx context.Context, table, field, tagField, tagVal string, startTime time.Time) (map[string]int, error) {
 	res := make(map[string]int)
 	q := fmt.Sprintf(`
 		SELECT DISTINCT ON (tag.tags->>'host') tag.tags->>'host', (m.fields->>'%s')::bigint 
@@ -34,7 +34,10 @@ func (s *Store) FetchIntValues(ctx context.Context, table, field, tagField, tagV
 	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		s.handleQueryError(err, "FetchIntValues")
-		return res
+		if s.isMissingRelationError(err) {
+			return res, nil
+		}
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -47,6 +50,10 @@ func (s *Store) FetchIntValues(ctx context.Context, table, field, tagField, tagV
 			log.Warnf("Postgres metrics: FetchIntValues scan failed: %v", err)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		s.handleQueryError(err, "FetchIntValues rows")
+		return nil, err
+	}
 	log.Debugf("Postgres metrics: FetchIntValues query returned %d results", len(res))
-	return res
+	return res, nil
 }
