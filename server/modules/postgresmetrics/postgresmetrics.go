@@ -68,7 +68,6 @@ type PostgresMetrics struct {
 	load5m               map[string]float64
 	load15m              map[string]float64
 	diskUsedElasticGB    map[string]float64
-	diskUsedInfluxDbGB   map[string]float64
 	highstateAgeSeconds  map[string]int
 	fpsEnabled           map[string]int
 	lksEnabled           map[string]int
@@ -120,7 +119,6 @@ func NewPostgresMetrics(srv *server.Server) *PostgresMetrics {
 		load5m:               make(map[string]float64),
 		load15m:              make(map[string]float64),
 		diskUsedElasticGB:    make(map[string]float64),
-		diskUsedInfluxDbGB:   make(map[string]float64),
 		highstateAgeSeconds:  make(map[string]int),
 		fpsEnabled:           make(map[string]int),
 		lksEnabled:           make(map[string]int),
@@ -257,10 +255,6 @@ func (pm *PostgresMetrics) UpdateNodeMetrics(ctx context.Context, node *model.No
 	if val, exists := pm.diskUsedElasticGB[host]; exists {
 		node.DiskUsedElasticGB = val
 		pm.recordReported(host, metricKeyElasticsearchSize)
-	}
-	if val, exists := pm.diskUsedInfluxDbGB[host]; exists {
-		node.DiskUsedInfluxDbGB = val
-		pm.recordReported(host, metricKeyInfluxdbSize)
 	}
 	if val, exists := pm.highstateAgeSeconds[host]; exists {
 		node.HighstateAgeSeconds = val
@@ -414,7 +408,6 @@ func (pm *PostgresMetrics) updateCache(ctx context.Context) {
 
 	pm.redisQueueSize = pm.dbStore.FetchIntValues(ctx, "redisqueue", "unparsed", "", "", startTime)
 	pm.diskUsedElasticGB = pm.dbStore.FetchFloatValues(ctx, "elasticsearch_indices", "store_size_in_bytes", "", "", startTime, 1.0/(1000.0*1000.0*1000.0))
-	pm.diskUsedInfluxDbGB = pm.dbStore.FetchFloatValues(ctx, "influxsize", "kbytes", "", "", startTime, 1.0/(1000.0*1000.0))
 	pm.highstateAgeSeconds = pm.dbStore.FetchIntValues(ctx, "salt", "highstate_age_seconds", "", "", startTime)
 
 	pm.osNeedsRestart = pm.dbStore.FetchIntValues(ctx, "os", "restart", "", "", startTime)
