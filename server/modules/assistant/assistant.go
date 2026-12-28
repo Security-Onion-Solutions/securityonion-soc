@@ -551,6 +551,7 @@ func (ac *AssistantCoordinator) Init(config module.ModuleConfig) (err error) {
 	ac.validateModelSelectors()
 
 	ac.srv.Config.ClientParams.AssistantParams.Agentic = ac.isAgentic
+	ac.srv.Config.ClientParams.AssistantParams.AlertTriageAutomationId = BuiltinAlertTriageAutomationId
 
 	memScanInterval := module.GetIntDefault(config, "memoryScanIntervalSeconds", DEFAULT_MEMORY_SCAN_INTERVAL_SECONDS)
 

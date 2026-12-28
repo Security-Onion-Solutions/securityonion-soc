@@ -1,7 +1,73 @@
 <v-container fluid data-aid="home_screen">
-<v-row>
+	<v-row v-if="areCardsReady()">
+		<v-col v-if="!isChecklistHidden()" cols="12" :lg="isChecklistSlim(checklistItems) || !isNewsShown() ? 12 : 7">
+			<v-card data-aid="home_checklist_card">
+				<div class="d-flex flex-wrap align-center ga-2 px-4 py-3">
+					<v-icon v-if="isChecklistDone(checklistItems)" color="success" class="mr-2">fa-circle-check</v-icon>
+					<v-icon v-else-if="isChecklistSlim(checklistItems)" color="gray" class="mr-2">fa-hourglass-half</v-icon>
+					<div class="flex-grow-1">
+						<div id="home-checklist-title" ref="checklistTitle" class="v-card-title pa-0 text-wrap" role="heading" aria-level="2" tabindex="-1">{{ getChecklistTitle(checklistItems) }}</div>
+						<div class="text-body-small" role="status" data-aid="home_checklist_progress">
+							<strong>{{ formatChecklistProgress(checklistItems) }}</strong>
+							<span v-if="formatChecklistUncounted(checklistItems)" class="ml-2">{{ formatChecklistUncounted(checklistItems) }}</span>
+						</div>
+					</div>
+					<v-btn v-if="isChecklistSlim(checklistItems)" variant="text" aria-controls="home-checklist-items" :aria-expanded="showFullChecklist ? 'true' : 'false'"
+						:append-icon="showFullChecklist ? 'fa-chevron-up' : 'fa-chevron-down'" @click="showFullChecklist = !showFullChecklist" data-aid="home_checklist_show_button">{{ i18n.details }}</v-btn>
+					<v-btn variant="text" @click="hideChecklist()" aria-describedby="home-checklist-title" data-aid="home_checklist_hide_button">{{ i18n.dismiss }}</v-btn>
+				</div>
+				<div v-if="!isChecklistSlim(checklistItems)" class="px-4 pb-4">
+					<v-progress-linear :model-value="getChecklistPercent(checklistItems)" color="success" height="6" rounded :aria-label="formatChecklistProgress(checklistItems)"></v-progress-linear>
+				</div>
+				<div id="home-checklist-items" v-show="!isChecklistCollapsed(checklistItems)">
+					<v-list class="py-0 short-spacer">
+						<v-list-item v-for="item in checklistItems" :key="item.id" class="py-3" border="t" :data-aid="'home_checklist_item_' + item.id">
+							<template #prepend>
+								<v-icon :color="item.color">{{ item.icon }}</v-icon>
+							</template>
+							<v-list-item-title :id="'home-checklist-title-' + item.id" class="text-wrap">{{ item.title }}<v-chip v-if="item.pro" variant="outlined" size="x-small" class="ml-2">{{ i18n.homeChecklistProBadge }}</v-chip></v-list-item-title>
+							<div class="text-body-small">{{ item.help }}</div>
+							<template #append>
+								<v-btn v-if="item.link" variant="text" color="primary" class="ml-4" :to="item.link" :aria-describedby="'home-checklist-title-' + item.id" :data-aid="'home_checklist_item_' + item.id + '_link'">{{ item.linkLabel }}</v-btn>
+								<v-chip v-else variant="tonal" size="small" class="ml-4" :color="item.color">{{ item.chip }}</v-chip>
+							</template>
+						</v-list-item>
+						<v-list-item v-if="!$root.isLicensed($root.FEAT_OAI)" class="py-3" border="t" data-aid="home_checklist_pro">
+							<template #prepend>
+								<v-icon>fa-star</v-icon>
+							</template>
+							<v-list-item-title class="text-wrap">{{ i18n.homeChecklistPro }}</v-list-item-title>
+							<ul class="text-body-small pl-4 my-0">
+								<li>{{ i18n.homeChecklistProOnionAi }}</li>
+								<li>{{ i18n.homeChecklistProAgentic }}</li>
+								<li>{{ i18n.homeChecklistProAlertTriage }}</li>
+							</ul>
+							<template #append>
+								<v-btn variant="text" color="primary" class="ml-4" :target="$root.target('sos')" href="https://securityonionsolutions.com/pro" data-aid="home_checklist_pro_link">{{ i18n.homeChecklistProLink }}</v-btn>
+							</template>
+						</v-list-item>
+					</v-list>
+					<div class="text-body-small pa-4">{{ i18n.homeChecklistDismissHelp }}</div>
+				</div>
+			</v-card>
+		</v-col>
+		<v-col v-if="isNewsShown()" cols="12" :lg="isChecklistHidden() || isChecklistSlim(checklistItems) ? 12 : 5">
+			<v-card data-aid="home_news_card">
+				<div class="d-flex align-center ga-3 pa-4">
+					<v-icon>fa-gift</v-icon>
+					<div id="home-news-title" ref="newsTitle" class="v-card-title pa-0 text-wrap flex-grow-1" role="heading" aria-level="2" tabindex="-1">{{ formatVersion(i18n.homeNewsTitle) }}</div>
+					<v-btn variant="text" @click="hideNews()" aria-describedby="home-news-title" data-aid="home_news_hide_button">{{ i18n.dismiss }}</v-btn>
+				</div>
+				<div class="markdown-body px-4" v-html="formatMarkdown(whatsNew, false, true)"></div>
+				<div class="pa-4">
+					<a :target="$root.target('so-help')" :href="$root.parameters.releaseNotesUrl" data-aid="home_news_releasenotes_link">{{ i18n.homeNewsReleaseNotes }}</a>
+				</div>
+			</v-card>
+		</v-col>
+	</v-row>
+	<v-row>
 		<v-col cols="12" lg="6" class="mx-auto px-12" data-aid="overview_motd_display">
-			<div id="motd" class="markdown-body" v-html="formatMarkdown(motd, false, true)"></div>
+			<div id="motd" ref="motd" tabindex="-1" class="markdown-body" v-html="formatMarkdown(motd, false, true)"></div>
 		</v-col>
 		<v-col cols="12" lg="6" class="mx-auto text-center" data-aid="sponsors_display">
 			<div v-html="i18n.sponsorsIntro" class="mb-6"></div>

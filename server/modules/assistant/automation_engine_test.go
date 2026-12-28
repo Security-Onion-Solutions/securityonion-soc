@@ -1198,6 +1198,7 @@ func TestAssistantCoordinator_Init_AutomationEngineConfig(t *testing.T) {
 	assert.Equal(t, DEFAULT_AUTOMATION_MAX_CONCURRENT_ITEMS, ac.automationMaxConcurrentItems)
 	assert.Equal(t, DEFAULT_AUTOMATION_MAX_QUEUED_ITEMS, ac.automationMaxQueuedItems)
 	assert.True(t, ac.getAlertTriageEpoch().Equal(DEFAULT_ALERT_TRIAGE_EPOCH))
+	assert.Equal(t, BuiltinAlertTriageAutomationId, ac.srv.Config.ClientParams.AssistantParams.AlertTriageAutomationId)
 
 	ac = newAC()
 	require.NoError(t, ac.Init(module.ModuleConfig{

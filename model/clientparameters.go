@@ -197,6 +197,8 @@ type AssistantParameters struct {
 	AvailableAgents          []Agent                    `json:"availableAgents"`
 	AvailableSkills          []Skill                    `json:"availableSkills"`
 	AvailableAutomationKinds []AutomationKindDefinition `json:"availableAutomationKinds"`
+	// The ID of the built-in Alert Triage automation.
+	AlertTriageAutomationId string `json:"alertTriageAutomationId" example:"a1d3f5b7-9c2e-4e68-8b4a-6f0c2d9e7b13"`
 	// Tool names an admin-created skill may grant; delegate tools excluded.
 	AvailableTools []string          `json:"availableTools" example:"query_events,query_cases"`
 	AgentMapping   map[string]string `json:"agentMapping" example:"Malware Analyst:claude-sonnet-4.5@SOAI"`
