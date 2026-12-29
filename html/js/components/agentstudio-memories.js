@@ -163,7 +163,6 @@ components.push({
         try {
           await this.$root.papi.post('assistant/memories', this.memoryPayload(this.newMemory));
           this.createMemoryDialog = false;
-          this.ctx.tab = 'memories';
           this.memoryPage = 1;
           await this.loadMemories();
         } catch (error) {

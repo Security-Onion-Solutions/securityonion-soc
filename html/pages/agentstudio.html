@@ -213,7 +213,7 @@
         </v-tabs>
         <v-spacer></v-spacer>
 
-        <v-toolbar v-if="tab === 'memories'" class="so-toolbar elevation-0 flex-grow-0 agentstudio-toolbar" variant="flat" density="comfortable" data-aid="agentstudio_memories_filter_toolbar">
+        <v-toolbar v-if="tab === 'memories' && memoryEnabled && canReadMemories()" class="so-toolbar elevation-0 flex-grow-0 agentstudio-toolbar" variant="flat" density="comfortable" data-aid="agentstudio_memories_filter_toolbar">
           <v-select v-model="memoryScope" :items="scopeFilterItems" :label="i18n.agentStudioMemoryScope" class="mx-2" style="min-width: 140px; max-width: 160px"
             variant="outlined" density="compact" hide-details @update:model-value="$refs.memories.onMemoryFilterChanged()" data-aid="agentstudio_memories_scope"></v-select>
           <v-text-field v-model="memorySearch" :label="i18n.search" :title="i18n.agentStudioMemorySearchHelp" class="mx-2" style="min-width: 200px; max-width: 280px"
@@ -234,7 +234,7 @@
           <v-btn v-else-if="tab === 'automations' && !automationsReadOnly && canEditConfig()" icon variant="flat" class="circle-button mx-2" @click.stop="$refs.automations.showAddAutomation()" data-aid="agentstudio_create_new_automation" :aria-label="i18n.agentStudioNewAutomation" :title="i18n.agentStudioNewAutomation">
             <v-icon>fa-plus</v-icon>
           </v-btn>
-          <v-btn v-else-if="tab === 'memories' && ($root.userHasPerm('memory/write_self') || $root.userHasPerm('memory/write_global'))" icon variant="flat" class="circle-button mx-2" @click.stop="$refs.memories.showAddMemory()" data-aid="agentstudio_create_new_memory" :aria-label="i18n.agentStudioNewMemory" :title="i18n.agentStudioNewMemory">
+          <v-btn v-else-if="tab === 'memories' && memoryEnabled && canReadMemories() && ($root.userHasPerm('memory/write_self') || $root.userHasPerm('memory/write_global'))" icon variant="flat" class="circle-button mx-2" @click.stop="$refs.memories.showAddMemory()" data-aid="agentstudio_create_new_memory" :aria-label="i18n.agentStudioNewMemory" :title="i18n.agentStudioNewMemory">
             <v-icon>fa-plus</v-icon>
           </v-btn>
           <v-btn v-if="canEditConfig()" icon variant="flat" class="circle-button mx-2" @click.stop="showOptions()" data-aid="agentstudio_options_button" :aria-label="i18n.configSettings" :title="i18n.configSettings">

@@ -129,6 +129,23 @@ test('deleting a skill drops it from agents and open editors', async () => {
   expect(agents.agentDrafts[hunter.id].allowedSkills).toEqual(['hunt']);
 });
 
+test('a failed skill delete leaves the skills, agents and open editors as they were', async () => {
+  const agents = getComponent('agentstudio-agents');
+  agents.ctx = page;
+  page.$refs = { agents };
+  page.initAssistant(agenticParams());
+  mockPapi('delete', null, new Error('nope'));
+  const hunter = page.agents[1];
+  agents.agentDrafts[hunter.id] = JSON.parse(JSON.stringify(hunter));
+
+  await comp.removeSkill(page.skills.find(s => s.name === 'cases'));
+
+  expect(comp.$root.showError).toHaveBeenCalled();
+  expect(page.skills.map(s => s.name)).toEqual(['hunt', 'cases']);
+  expect(page.agents[1].allowedSkills).toEqual(['hunt', 'cases']);
+  expect(agents.agentDrafts[hunter.id].allowedSkills).toEqual(['hunt', 'cases']);
+});
+
 test('deleting a skill before the Agents tab has opened still updates the agents', async () => {
   page.initAssistant(agenticParams());
   const del = mockPapi('delete', {});
@@ -144,7 +161,6 @@ test('deleting a skill before the Agents tab has opened still updates the agents
 test('creating a skill writes to the skills setting', async () => {
   page.initAssistant(agenticParams());
   const put = mockPapi('put', {});
-  page.tab = 'agents';
 
   comp.showAddSkill();
   comp.newSkill.name = 'Triage';
@@ -155,7 +171,6 @@ test('creating a skill writes to the skills setting', async () => {
   expect(saved.url).toBe('assistant/skills/Triage');
   expect(saved.row).toEqual({ name: 'Triage', enabled: true, tools: ['query'], persona: '' });
   expect(comp.createSkillDialog).toBe(false);
-  expect(page.tab).toBe('skills');
 });
 
 test('creating a skill rejects a blank or duplicate name', async () => {

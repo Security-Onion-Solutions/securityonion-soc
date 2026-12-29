@@ -250,8 +250,7 @@ test('toggling enabled preserves maxConcurrentInstances', async () => {
   page.initAssistant(agenticParams());
   const put = mockPapi('put', {});
 
-  // The tab has no input for it yet, so a save that dropped it would silently
-  // reset a limit set by hand or through the API.
+  // A toggle that dropped it would silently reset the agent's limit.
   await comp.toggleAgentEnabled(page.agents[1]);
 
   expect(savedRow(put).row.maxConcurrentInstances).toBe(2);
@@ -290,6 +289,20 @@ test('deleting an agent drops it from other rows and open editors', async () => 
   expect(comp.agentDrafts[coordinator.id].canDelegateTo).toEqual([]);
 });
 
+test('a failed agent delete leaves the rows and open editors as they were', async () => {
+  page.initAssistant(agenticParams());
+  mockPapi('delete', null, new Error('nope'));
+  const coordinator = page.agents[0];
+  comp.agentDrafts[coordinator.id] = JSON.parse(JSON.stringify(coordinator));
+
+  await comp.removeAgent(page.agents[1]);
+
+  expect(comp.$root.showError).toHaveBeenCalled();
+  expect(page.agents.map(a => a.name)).toEqual(['Coordinator', 'Hunter']);
+  expect(page.agents[0].canDelegateTo).toEqual(['Hunter']);
+  expect(comp.agentDrafts[coordinator.id].canDelegateTo).toEqual(['Hunter']);
+});
+
 test('creating an agent rejects a blank or duplicate name', async () => {
   page.initAssistant(agenticParams());
   const put = mockPapi('put', {});
@@ -316,7 +329,6 @@ test('creating an agent appends it and closes the dialog', async () => {
   expect(savedRow(put).url).toBe('assistant/agents/Triage');
   expect(page.agents.map(a => a.name)).toEqual(['Coordinator', 'Hunter', 'Triage']);
   expect(comp.createAgentDialog).toBe(false);
-  expect(page.tab).toBe('agents');
 });
 
 test('expanding snapshots a draft and collapsing discards it', () => {

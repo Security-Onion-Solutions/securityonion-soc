@@ -981,6 +981,16 @@ test('performDelete with nothing pending is a no-op', async () => {
   expect(remove).not.toHaveBeenCalled();
 });
 
+test('the Memories header controls show only while the Memories tab is rendered', () => {
+  const tmpl = require('fs').readFileSync(require('path').resolve(__dirname, '../../pages/agentstudio.html'), 'utf8');
+  const tabCondition = "memoryEnabled && canReadMemories()";
+
+  // A push can turn memory off while the tab stays selected, unmounting the component.
+  expect(tmpl).toContain(`<v-tabs-window-item v-if="${tabCondition}" value="memories">`);
+  expect(tmpl).toContain(`<v-toolbar v-if="tab === 'memories' && ${tabCondition}"`);
+  expect(tmpl).toContain(`v-else-if="tab === 'memories' && ${tabCondition} && (`);
+});
+
 test('every tab is a component the header drives', () => {
   const tmpl = require('fs').readFileSync(require('path').resolve(__dirname, '../../pages/agentstudio.html'), 'utf8');
 

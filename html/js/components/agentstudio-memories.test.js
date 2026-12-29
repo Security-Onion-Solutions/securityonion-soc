@@ -313,7 +313,6 @@ test('creating a memory posts it, closes the dialog and shows the tab', async ()
     targetUserId: '',
   });
   expect(comp.createMemoryDialog).toBe(false);
-  expect(page.tab).toBe('memories');
   expect(get).toHaveBeenCalled();
 });
 

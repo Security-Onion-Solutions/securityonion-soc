@@ -4,10 +4,9 @@
 // https://securityonion.net/license; you may not use this file except in compliance with the
 // Elastic License 2.0.
 
-// The Agent Studio manages the assistant's agents and skills. Rows come from the
-// assistant client parameters, which the backend has already merged from the
-// built-in definitions and stored config. Edits are saved one row at a time; the
-// server merges each into the stored set and pushes the result to every browser.
+// The Agent Studio page: its header and the state its tabs (components/agentstudio-*.js)
+// share through agentStudioCtx. Agent and skill rows come from the assistant client
+// parameters, which the backend has already merged from built-ins and stored config.
 
 loadPageTemplate('page-agentstudio', 'pages/agentstudio.html');
 
@@ -142,7 +141,7 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
       this.$root.stopLoading();
       this.$root.showAssistantFault();
     },
-    // ?tab=automations&automation=<id> deep-links an automation's editor (used by Agent Monitor).
+    // ?tab= selects a tab; with ?automation=<id> the Automations tab then opens that editor (used by Agent Monitor).
     applyRouteQuery() {
       const query = (this.$route || {}).query || {};
       if (!query.tab || !this.agentic) return;
@@ -396,10 +395,11 @@ routes.push({ path: '/agentstudio', name: 'agentstudio', component: {
     canReadMemories() {
       return this.$root.userHasPerm('memory/read_authored') || this.$root.userHasPerm('memory/read_global') || this.$root.userHasPerm('memory/read_all');
     },
-    // Open agent editors too, so they can't save the deleted reference back.
-    dropAgentReference(field, name, agents = this.agents) {
+    // Mirrors the server's cleanup of a deleted agent or skill, in open agent editors
+    // too so they can't save it back. Only on delete: the server repoints a rename.
+    dropAgentReference(field, name) {
       if (this.$refs.agents) this.$refs.agents.dropDraftReference(field, name);
-      this.setAgents(agents.map(a => Object.assign({}, a, { [field]: a[field].filter(n => n !== name) })));
+      this.setAgents(this.agents.map(a => Object.assign({}, a, { [field]: a[field].filter(n => n !== name) })));
     },
 
     // copyName returns an unused "X (copy)" / "X (copy) 2" name.

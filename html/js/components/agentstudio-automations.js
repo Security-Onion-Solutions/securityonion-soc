@@ -116,7 +116,6 @@ components.push({
         if (!query.automation) return;
         const row = this.automations.find(a => a.id === query.automation);
         if (!row) return;
-        this.ctx.tab = 'automations';
         if (!this.expandedAutomations.includes(row.id)) {
           // Same draft snapshot as the chevron, so edits don't touch the committed row.
           this.automationDrafts[row.id] = JSON.parse(JSON.stringify(row));
@@ -589,7 +588,6 @@ components.push({
         if (!this.automationValid(this.newAutomation)) return;
         if (!(await this.createAutomation(this.newAutomation))) return;
         this.createAutomationDialog = false;
-        this.ctx.tab = 'automations';
       },
     },
   },

@@ -610,7 +610,6 @@ test('creating an automation starts from the kind\'s defaults and needs what the
     displayName: 'Suricata Sweep', isSystem: false, params: { groupBy: ['rule.name'], filter: 'event.module:suricata', maxGroupsPerScan: 25, maxFailures: 3 },
   }));
   expect(comp.createAutomationDialog).toBe(false);
-  expect(page.tab).toBe('automations');
   expect(comp.automations[3].id).toBe('new-id');
 });
 

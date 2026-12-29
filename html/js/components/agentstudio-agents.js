@@ -154,8 +154,8 @@ components.push({
         if (await this.ctx.deleteRow('agents', agent.name)) {
           this.expandedAgents = this.expandedAgents.filter(id => id !== agent.id);
           delete this.agentDrafts[agent.id];
-          // Mirrors the server's delegate-list cleanup.
-          this.ctx.dropAgentReference('canDelegateTo', agent.name, this.ctx.agents.filter(a => a.id !== agent.id));
+          this.ctx.setAgents(this.ctx.agents.filter(a => a.id !== agent.id));
+          this.ctx.dropAgentReference('canDelegateTo', agent.name);
         }
       },
       dropDraftReference(field, name) {
@@ -220,7 +220,6 @@ components.push({
         }
 
         this.createAgentDialog = false;
-        this.ctx.tab = 'agents';
         if (failed.length) {
           this.$root.showError(this.i18n.agentStudioDelegatorsFailed + ' ' + failed.join(', '));
         }

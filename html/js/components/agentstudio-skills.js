@@ -123,7 +123,6 @@ components.push({
         const skill = Object.assign({}, this.newSkill, { id: name, name: name });
         if (await this.persistSkill(skill, this.ctx.skills.concat([skill]))) {
           this.createSkillDialog = false;
-          this.ctx.tab = 'skills';
         }
       },
     },
