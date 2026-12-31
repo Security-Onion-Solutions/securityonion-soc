@@ -408,15 +408,6 @@ $(document).ready(function () {
         hasEnabledTools() {
           return this.tools.some(tool => tool.enabled);
         },
-        getMetricsUrl() {
-          for (var i = 0; i < this.tools.length; i++) {
-            const tool = this.tools[i];
-            if (tool.name == "toolInfluxDb") {
-              return tool.link;
-            }
-          }
-          return "/";
-        },
         target(def) {
           if (localStorage['settings.flags.testing'] === 'true') {
             return "_self";

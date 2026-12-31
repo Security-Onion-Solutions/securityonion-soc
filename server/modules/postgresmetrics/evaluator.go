@@ -28,7 +28,6 @@ const (
 	metricKeyDiskUsedNsm         = "disk_used_nsm"
 	metricKeySystemUptime        = "system_uptime"
 	metricKeyElasticsearchSize   = "elasticsearch_size"
-	metricKeyInfluxdbSize        = "influxdb_size"
 	metricKeyRedisQueue          = "redis_queue"
 	metricKeyPcapRetention       = "pcap_retention"
 	metricKeySuricataLoss        = "suricata_loss"
@@ -59,7 +58,6 @@ var defaultAlarmMetrics = []model.AlarmMetricInfo{
 	{Metric: "disk", TitleKey: "metricsDiskUsage", Keys: []string{metricKeyDiskUsedRoot, metricKeyDiskUsedNsm}, LabelKeys: []string{"diskUsageRootAbbr", "diskUsageNsmAbbr"}, Type: model.AlarmMetricTypeNumeric, Units: "percent", Scope: model.AlarmMetricScopeNode},
 	{Metric: "system_uptime", TitleKey: "metricsSystemUptime", Keys: []string{metricKeySystemUptime}, LabelKeys: []string{"metricsUptimeDays"}, Type: model.AlarmMetricTypeNumeric, Units: "seconds", Scope: model.AlarmMetricScopeNode},
 	{Metric: "elasticsearch_size", TitleKey: "metricsElasticsearchSize", Keys: []string{metricKeyElasticsearchSize}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
-	{Metric: "influxdb_size", TitleKey: "diskUsageInfluxDb", Keys: []string{metricKeyInfluxdbSize}, LabelKeys: []string{"metricsStorageSize"}, Type: model.AlarmMetricTypeNumeric, Units: "gb", Scope: model.AlarmMetricScopeNode},
 	{Metric: "redis_queue", TitleKey: "metricsRedisQueue", Keys: []string{metricKeyRedisQueue}, LabelKeys: []string{"metricsQueueSize"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
 	{Metric: "pcap_retention", TitleKey: "metricsPcapRetention", Keys: []string{metricKeyPcapRetention}, LabelKeys: []string{"metricsRetentionDays"}, Type: model.AlarmMetricTypeNumeric, Units: "days", Scope: model.AlarmMetricScopeNode},
 	{Metric: "eps", TitleKey: "eps", Keys: []string{"consumption_eps", "production_eps"}, LabelKeys: []string{"metricsConsumptionEps", "metricsProductionEps"}, Type: model.AlarmMetricTypeNumeric, Scope: model.AlarmMetricScopeNode},
@@ -366,8 +364,6 @@ func ExtractMetricValue(node *model.Node, metric, key string) (any, bool, string
 		return float64(node.OsUptimeSeconds), true, metricKeySystemUptime
 	case "elasticsearch_size":
 		return node.DiskUsedElasticGB, true, metricKeyElasticsearchSize
-	case "influxdb_size":
-		return node.DiskUsedInfluxDbGB, true, metricKeyInfluxdbSize
 	case "redis_queue":
 		return float64(node.RedisQueueSize), true, metricKeyRedisQueue
 	case "pcap_retention":

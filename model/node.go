@@ -130,8 +130,6 @@ type Node struct {
 	Load15m float64 `json:"load15m" example:"1.09"`
 	// The disk space used, in gigabytes, on the backend data store system (Elasticsearch)
 	DiskUsedElasticGB float64 `json:"diskUsedElasticGB" example:"386.948"`
-	// The disk space used, in gigabytes, on the metrics data store system (InfluxDB)
-	DiskUsedInfluxDbGB float64 `json:"diskUsedInfluxDbGB" example:"1.922272"`
 	// How long ago, in seconds, the last highstate completed on this node
 	HighstateAgeSeconds int `json:"highstateAgeSeconds" example:"220"`
 	// Indicates whether guaranteed message delivery is enabled on this node

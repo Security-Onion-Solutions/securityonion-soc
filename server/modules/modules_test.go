@@ -23,7 +23,6 @@ func TestBuildModuleMap(t *testing.T) {
 	findModule(t, mm, "httpcase")
 	findModule(t, mm, "kratos")
 	findModule(t, mm, "navigator")
-	findModule(t, mm, "influxdb")
 	findModule(t, mm, "onionconfig")
 	findModule(t, mm, "postgres")
 	findModule(t, mm, "postgresmetrics")
@@ -33,6 +32,8 @@ func TestBuildModuleMap(t *testing.T) {
 	findModule(t, mm, "suricataengine")
 	findModule(t, mm, "elastalertengine")
 	findModule(t, mm, "strelkaengine")
+
+	assert.NotContains(t, mm, "influxdb")
 }
 
 func findModule(t *testing.T, mm map[string]module.Module, module string) {

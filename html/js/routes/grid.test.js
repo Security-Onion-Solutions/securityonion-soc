@@ -302,14 +302,6 @@ test('hasEventstore', () => {
 	expect(comp.hasEventstore(item)).toBe(false);
 });
 
-test('hasMetricstore', () => {
-	var item = {containers: [{Name: 'so-something'}, {Name: 'so-influxdb'}, {Name: 'so-another'}]};
-	expect(comp.hasMetricstore(item)).toBe(true);
-
-	item = {containers: [{Name: 'so-something'}, {Name: 'so-nope'}, {Name: 'so-another'}]};
-	expect(comp.hasMetricstore(item)).toBe(false);
-});
-
 test('hasQueuestore', () => {
 	var item = {containers: [{Name: 'so-something'}, {Name: 'so-redis'}, {Name: 'so-another'}]};
 	expect(comp.hasQueuestore(item)).toBe(true);

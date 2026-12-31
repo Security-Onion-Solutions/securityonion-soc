@@ -74,6 +74,37 @@ func TestOpen_Unreachable(t *testing.T) {
 	assert.Error(t, err)
 }
 
+func TestOpenLazy_Unreachable(t *testing.T) {
+	cfg := Config{
+		Host:     "127.0.0.1",
+		Port:     19999,
+		Database: "nodb",
+		Username: "nobody",
+		Password: "nopass",
+		SSLMode:  "allow",
+	}
+	db, err := OpenLazy(context.Background(), cfg)
+	assert.NoError(t, err)
+	defer db.Close()
+	assert.Error(t, db.Ping(context.Background()))
+}
+
+// TestOpenLazy_InvalidConfig verifies that a configuration pgx cannot parse
+// (here an unknown sslmode) fails at pool creation, without dialing the host.
+func TestOpenLazy_InvalidConfig(t *testing.T) {
+	cfg := Config{
+		Host:     "127.0.0.1",
+		Port:     19999,
+		Database: "nodb",
+		Username: "nobody",
+		Password: "nopass",
+		SSLMode:  "bogus",
+	}
+	db, err := OpenLazy(context.Background(), cfg)
+	assert.Error(t, err)
+	assert.Nil(t, db)
+}
+
 func TestDB_EnsureMigrationsTable_Concurrent_AlreadyCreated(t *testing.T) {
 	db := &DB{
 		tableCreated: true,
