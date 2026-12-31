@@ -14,6 +14,7 @@ global.RELATIVE_TIME_HOURS = 2;
 global.RELATIVE_TIME_DAYS = 3;
 global.RELATIVE_TIME_WEEKS = 4;
 global.RELATIVE_TIME_MONTHS = 5;
+global.RELATIVE_TIME_UNIT_NAMES = ['seconds', 'minutes', 'hours', 'days', 'weeks', 'months'];
 
 require('./aimetrics.js');
 
@@ -329,7 +330,8 @@ test('loadLocalSettings handles missing localStorage values', () => {
   // Values should remain unchanged when localStorage is empty
   expect(comp.itemsPerPage).toBe(100);
   expect(comp.relativeTimeValue).toBe(72);
-  expect(comp.zone).toBe('Asia/Tokyo');
+  // With no saved zone, the zone is the browser's
+  expect(comp.zone).toBe(moment.tz.guess());
 });
 
 // Assistant initialization tests
@@ -848,6 +850,29 @@ test('getStartDate handles different time units', () => {
   expect(result.format('YYYY-MM')).toBe(expected.format('YYYY-MM'));
 });
 
+test('date range uses the chosen zone, not the browser zone', () => {
+  // Browser in US/Eastern at 11:34 local, which is 16:34 UTC.
+  moment.tz.setDefault('America/New_York');
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+  comp.zone = 'UTC';
+  comp.dateRange = '';
+  comp.relativeTimeValue = 24;
+  comp.relativeTimeUnit = RELATIVE_TIME_HOURS;
+
+  const relativeStart = comp.getStartDate().format(comp.$root.i18n.timePickerFormat);
+  const relativeEnd = comp.getEndDate().format(comp.$root.i18n.timePickerFormat);
+  comp.dateRange = '2026/12/16 01:00:00 AM - 2026/12/16 11:34:00 AM';
+  const absoluteStart = comp.getStartDate().toISOString();
+  const absoluteEnd = comp.getEndDate().toISOString();
+  jest.useRealTimers();
+  moment.tz.setDefault('UTC');
+
+  expect(relativeStart).toBe('2026/12/15 04:34:00 PM');
+  expect(relativeEnd).toBe('2026/12/16 04:34:00 PM');
+  expect(absoluteStart).toBe('2026-12-16T01:00:00.000Z');
+  expect(absoluteEnd).toBe('2026-12-16T11:34:00.000Z');
+});
+
 // Date range picker tests
 test('setupDateRangePicker returns early when relative time enabled', () => {
   comp.relativeTimeEnabled = true;
@@ -864,7 +889,8 @@ test('setupDateRangePicker configures date picker when relative time disabled', 
   comp.$root.generateDatePickerPreselects = jest.fn().mockReturnValue({});
   comp.$root.i18n.timePickerFormat = 'YYYY/MM/DD hh:mm:ss A';
   comp.dateRange = '2025/01/01 - 2025/01/02'; // Set initial dateRange to avoid the [0].value access
-  
+  comp.zone = 'Asia/Tokyo';
+
   const mockDateRangePicker = jest.fn();
   const mockOn = jest.fn();
   const mockElement = {
@@ -877,6 +903,7 @@ test('setupDateRangePicker configures date picker when relative time disabled', 
   comp.setupDateRangePicker();
   
   expect(global.$).toHaveBeenCalledWith('#aimetrics-date-range');
+  expect(comp.$root.generateDatePickerPreselects).toHaveBeenCalledWith('Asia/Tokyo');
   expect(mockDateRangePicker).toHaveBeenCalledWith({
     ranges: {},
     timePicker: true,
@@ -888,6 +915,18 @@ test('setupDateRangePicker configures date picker when relative time disabled', 
     }
   });
   expect(mockOn).toHaveBeenCalledWith('hide.daterangepicker', expect.any(Function));
+});
+
+test('zoneChanged saves the zone, rebuilds the date picker and reloads', () => {
+  comp.saveLocalSettings = jest.fn();
+  comp.setupDateRangePicker = jest.fn();
+  comp.loadData = jest.fn();
+
+  comp.zoneChanged();
+
+  expect(comp.saveLocalSettings).toHaveBeenCalledTimes(1);
+  expect(comp.setupDateRangePicker).toHaveBeenCalledTimes(1);
+  expect(comp.loadData).toHaveBeenCalledTimes(1);
 });
 
 test('showDateRangePicker returns early when relative time enabled', () => {

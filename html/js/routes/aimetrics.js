@@ -128,7 +128,7 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
       { title: this.$root.i18n.interval10h, value: 36000 },
       { title: this.$root.i18n.interval24h, value: 86400 },
     ];
-    this.zone = moment.tz.guess();
+    this.zone = this.$root.getZone();
     this.$root.initializeCharts();
   },
   beforeUnmount() {
@@ -296,7 +296,7 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
       if (localStorage['settings.aimetrics.itemsPerPage']) this.itemsPerPage = parseInt(localStorage['settings.aimetrics.itemsPerPage']);
       if (localStorage['settings.aimetrics.relativeTimeValue']) this.relativeTimeValue = parseInt(localStorage['settings.aimetrics.relativeTimeValue']);
       if (localStorage['settings.aimetrics.relativeTimeUnit']) this.relativeTimeUnit = parseInt(localStorage['settings.aimetrics.relativeTimeUnit']);
-      if (localStorage['timezone']) this.zone = localStorage['timezone'];
+      this.zone = this.$root.getZone();
       if (localStorage['settings.aimetrics.autoRefreshInterval']) this.autoRefreshInterval = parseInt(localStorage['settings.aimetrics.autoRefreshInterval']);
       if (localStorage['settings.aimetrics.collapsedSections']) this.collapsedSections = JSON.parse(localStorage['settings.aimetrics.collapsedSections']);
     },
@@ -343,37 +343,16 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
     },
     // Date range methods
     getEndDate() {
-      if (this.dateRange != '') {
-        var pieces = this.dateRange.split(" - ");
-        if (pieces.length == 2) {
-          return moment(pieces[1], this.$root.i18n.timePickerFormat);
-        }
-      }
-      return moment();
+      return this.$root.getDateRangeEnd(this.dateRange, this.zone);
     },
     getStartDate() {
-      if (this.dateRange != '') {
-        var pieces = this.dateRange.split(" - ");
-        if (pieces.length == 2) {
-          return moment(pieces[0], this.$root.i18n.timePickerFormat);
-        }
-      }
-      var unit = "hour";
-      switch (this.relativeTimeUnit) {
-        case RELATIVE_TIME_SECONDS: unit = "seconds"; break;
-        case RELATIVE_TIME_MINUTES: unit = "minutes"; break;
-        case RELATIVE_TIME_HOURS: unit = "hours"; break;
-        case RELATIVE_TIME_DAYS: unit = "days"; break;
-        case RELATIVE_TIME_WEEKS: unit = "weeks"; break;
-        case RELATIVE_TIME_MONTHS: unit = "months"; break;
-      }
-      return moment().subtract(this.relativeTimeValue, unit);
+      return this.$root.getDateRangeStart(this.dateRange, this.zone, this.relativeTimeValue, RELATIVE_TIME_UNIT_NAMES[this.relativeTimeUnit]);
     },
     setupDateRangePicker() {
       if (this.relativeTimeEnabled) return;
 
       $('#aimetrics-date-range').daterangepicker({
-        ranges: this.$root.generateDatePickerPreselects(),
+        ranges: this.$root.generateDatePickerPreselects(this.zone),
         timePicker: true,
         timePickerSeconds: true,
         endDate: this.getEndDate(),
@@ -392,6 +371,11 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
       $('#aimetrics-date-range').on('show.daterangepicker', function (ev, picker) {
         route.$root.applyDateRangePickerA11y(picker);
       });
+    },
+    zoneChanged() {
+      this.saveLocalSettings();
+      this.setupDateRangePicker();
+      this.loadData();
     },
     showDateRangePicker() {
       if (this.relativeTimeEnabled) return;

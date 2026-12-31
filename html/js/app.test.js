@@ -237,8 +237,89 @@ test('formatStringArray', () => {
   expect(app.formatStringArray([])).toBe('');
 });
 
+describe('date ranges honor the chosen zone, not the browser zone', () => {
+  // Browser in US/Eastern at 11:34 local, which is 16:34 UTC.
+  beforeEach(() => {
+    moment.tz.setDefault('America/New_York');
+    jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+    moment.tz.setDefault('UTC');
+  });
+
+  test('relative range ends now in the chosen zone', () => {
+    const start = app.getDateRangeStart('', 'UTC', 24, 'hours');
+    const end = app.getDateRangeEnd('', 'UTC');
+    expect(start.format(app.i18n.timePickerFormat)).toBe('2026/12/15 04:34:00 PM');
+    expect(end.format(app.i18n.timePickerFormat)).toBe('2026/12/16 04:34:00 PM');
+    expect(end.toISOString()).toBe('2026-12-16T16:34:00.000Z');
+  });
+
+  test('relative range supports each unit', () => {
+    const start = unit => app.getDateRangeStart('', 'Asia/Tokyo', 2, unit).toISOString();
+    expect(start('seconds')).toBe('2026-12-16T16:33:58.000Z');
+    expect(start('minutes')).toBe('2026-12-16T16:32:00.000Z');
+    expect(start('hours')).toBe('2026-12-16T14:34:00.000Z');
+    expect(start('days')).toBe('2026-12-14T16:34:00.000Z');
+    expect(start('weeks')).toBe('2026-12-02T16:34:00.000Z');
+    expect(start('months')).toBe('2026-10-16T16:34:00.000Z');
+  });
+
+  test('relative range with an unknown unit raises an error', () => {
+    const showError = jest.spyOn(app, 'showError').mockImplementation(() => {});
+    expect(() => app.getDateRangeStart('', 'UTC', 24, undefined)).toThrow(app.i18n.relativeTimeUnitInvalid);
+    expect(showError).toHaveBeenCalledWith(app.i18n.relativeTimeUnitInvalid);
+    showError.mockRestore();
+  });
+
+  test('absolute range is read as wall-clock time in the chosen zone', () => {
+    const range = '2026/12/16 01:00:00 AM - 2026/12/16 11:34:00 AM';
+    expect(app.getDateRangeStart(range, 'UTC', 24, 'hours').toISOString()).toBe('2026-12-16T01:00:00.000Z');
+    expect(app.getDateRangeEnd(range, 'UTC').toISOString()).toBe('2026-12-16T11:34:00.000Z');
+    expect(app.getDateRangeEnd(range, 'Asia/Tokyo').toISOString()).toBe('2026-12-16T02:34:00.000Z');
+    expect(app.getDateRangeEnd(range, 'UTC').format(app.i18n.timePickerFormat)).toBe('2026/12/16 11:34:00 AM');
+  });
+
+  test('malformed range is treated as relative', () => {
+    expect(app.getDateRangeStart('invalid range', 'UTC', 1, 'hours').toISOString()).toBe('2026-12-16T15:34:00.000Z');
+    expect(app.getDateRangeEnd('invalid range', 'UTC').toISOString()).toBe('2026-12-16T16:34:00.000Z');
+  });
+
+  test('link range queries carry the range text and its zone', () => {
+    expect(app.getDateRangeQuery('2026-12-16T15:00:00.000Z', new Date('2026-12-16T16:00:00.000Z'), 'Asia/Tokyo'))
+      .toStrictEqual({ t: '2026/12/17 12:00:00 AM - 2026/12/17 01:00:00 AM', z: 'Asia/Tokyo' });
+    expect(app.getLastHourRangeQuery('UTC'))
+      .toStrictEqual({ t: '2026/12/16 03:34:00 PM - 2026/12/16 04:34:00 PM', z: 'UTC' });
+    expect(app.dateToRangeQuery('2026-12-16T16:34:00.000Z', 'UTC'))
+      .toStrictEqual({ t: '2026/12/16 04:33:59 PM - 2026/12/16 04:34:01 PM', z: 'UTC' });
+  });
+
+  test('getZone returns the saved zone, else the browser zone', () => {
+    localStorage.removeItem('timezone');
+    expect(app.getZone()).toBe(moment.tz.guess());
+    localStorage['timezone'] = 'Asia/Tokyo';
+    expect(app.getZone()).toBe('Asia/Tokyo');
+    localStorage.removeItem('timezone');
+  });
+
+  test('picker preselects use days in the chosen zone', () => {
+    // 16:34 UTC on the 16th is already 01:34 on the 17th in Tokyo.
+    const tokyo = app.generateDatePickerPreselects('Asia/Tokyo');
+    expect(tokyo[app.i18n.datePreselectToday][0].format()).toBe('2026-12-17T00:00:00+09:00');
+    expect(tokyo[app.i18n.datePreselectToday][1].format()).toBe('2026-12-17T23:59:59+09:00');
+    expect(tokyo[app.i18n.datePreselectYesterday][0].format()).toBe('2026-12-16T00:00:00+09:00');
+    expect(tokyo[app.i18n.datePreselect3dToNow][0].format()).toBe('2026-12-14T01:34:00+09:00');
+    expect(tokyo[app.i18n.datePreselect3dToNow][1].format()).toBe('2026-12-17T01:34:00+09:00');
+
+    const utc = app.generateDatePickerPreselects('UTC');
+    expect(utc[app.i18n.datePreselectToday][0].format()).toBe('2026-12-16T00:00:00Z');
+  });
+});
+
 test('generateDatePickerPreselects', () => {
-  const preselects = app.generateDatePickerPreselects();
+  const preselects = app.generateDatePickerPreselects('UTC');
   expect(preselects[app.i18n.datePreselectToday].length).toBe(2);
   expect(preselects[app.i18n.datePreselectYesterday].length).toBe(2);
   expect(preselects[app.i18n.datePreselectThisWeek].length).toBe(2);
@@ -1684,7 +1765,7 @@ test('apiRequestCallback', () => {
   expect(newReq.params).toStrictEqual({ gridId: 'xyz' });
 });
 
-test('dateToRange', () => {
+test('dateToRangeQuery', () => {
   app.i18n.timePickerFormat = 'YYYY/MM/DD hh:mm:ss A';
   const tests = [
     {
@@ -1717,7 +1798,7 @@ test('dateToRange', () => {
   console.warn = jest.fn();
 
   for (let t of tests) {
-    const out = app.dateToRange(t.input);
+    const out = app.dateToRangeQuery(t.input, 'UTC').t;
     expect(out).toBe(t.output);
   }
 

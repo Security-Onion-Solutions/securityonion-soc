@@ -1780,6 +1780,7 @@ const i18n = {
       related: 'Events',
       relatedEventId: 'Related Event ID',
       relativeTimeHelp: 'Click the clock icon to change to absolute time',
+      relativeTimeUnitInvalid: 'The relative time unit is not valid. Choose a time unit, or correct the relativeTimeUnit setting.',
       remove: 'Remove',
       reports: 'Reports',
       reporting: 'Reporting',

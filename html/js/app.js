@@ -988,6 +988,26 @@ $(document).ready(function () {
         formatTimestamp(date) {
           return this.formatDate(date, this.i18n.timestampFormat, this.i18n.dateUnknown);
         },
+        // Date ranges are sent to the server as wall-clock text plus a zone, so every
+        // moment used to build or parse one must be in that zone, not the browser's.
+        getDateRangeEnd(dateRange, zone) {
+          const pieces = dateRange.split(" - ");
+          if (pieces.length == 2) {
+            return moment.tz(pieces[1], this.i18n.timePickerFormat, zone);
+          }
+          return moment.tz(zone);
+        },
+        getDateRangeStart(dateRange, zone, relativeTimeValue, relativeTimeUnitName) {
+          const pieces = dateRange.split(" - ");
+          if (pieces.length == 2) {
+            return moment.tz(pieces[0], this.i18n.timePickerFormat, zone);
+          }
+          if (!relativeTimeUnitName) {
+            this.showError(this.i18n.relativeTimeUnitInvalid);
+            throw new Error(this.i18n.relativeTimeUnitInvalid);
+          }
+          return moment.tz(zone).subtract(relativeTimeValue, relativeTimeUnitName);
+        },
         formatDate(date, format, dflt) {
           var formatted = dflt;
           if (date) {
@@ -1273,22 +1293,23 @@ $(document).ready(function () {
             column.align = ' d-none ' + size;
           }
         },
-        generateDatePickerPreselects() {
+        generateDatePickerPreselects(zone) {
+          const now = () => moment.tz(zone);
           var preselects = {};
-          preselects[this.i18n.datePreselectToday] = [moment().startOf('day'), moment().endOf('day')];
-          preselects[this.i18n.datePreselectYesterday] = [moment().subtract(1, 'days').startOf('day'), moment().subtract(1, 'days').endOf('day')];
-          preselects[this.i18n.datePreselectThisWeek] = [moment().startOf('week'), moment().endOf('week')];
-          preselects[this.i18n.datePreselectLastWeek] = [moment().subtract(1, 'week').startOf('week'), moment().subtract(1, 'week').endOf('week')];
-          preselects[this.i18n.datePreselectThisMonth] = [moment().startOf('month'), moment().endOf('month')];
-          preselects[this.i18n.datePreselectLastMonth] = [moment().subtract(1, 'month').startOf('month'), moment().subtract(1, 'month').endOf('month')];
-          preselects[this.i18n.datePreselectPrevious3d] = [moment().subtract(3, 'days').startOf('day'), moment().subtract(1, 'days').endOf('day')];
-          preselects[this.i18n.datePreselectPrevious4d] = [moment().subtract(4, 'days').startOf('day'), moment().subtract(1, 'days').endOf('day')];
-          preselects[this.i18n.datePreselectPrevious7d] = [moment().subtract(7, 'days').startOf('day'), moment().subtract(1, 'days').endOf('day')];
-          preselects[this.i18n.datePreselectPrevious30d] = [moment().subtract(30, 'days').startOf('day'), moment().subtract(1, 'days').endOf('day')];
-          preselects[this.i18n.datePreselect3dToNow] = [moment().subtract(3, 'days'), moment()];
-          preselects[this.i18n.datePreselect4dToNow] = [moment().subtract(4, 'days'), moment()];
-          preselects[this.i18n.datePreselect7dToNow] = [moment().subtract(7, 'days'), moment()];
-          preselects[this.i18n.datePreselect30dToNow] = [moment().subtract(30, 'days'), moment()];
+          preselects[this.i18n.datePreselectToday] = [now().startOf('day'), now().endOf('day')];
+          preselects[this.i18n.datePreselectYesterday] = [now().subtract(1, 'days').startOf('day'), now().subtract(1, 'days').endOf('day')];
+          preselects[this.i18n.datePreselectThisWeek] = [now().startOf('week'), now().endOf('week')];
+          preselects[this.i18n.datePreselectLastWeek] = [now().subtract(1, 'week').startOf('week'), now().subtract(1, 'week').endOf('week')];
+          preselects[this.i18n.datePreselectThisMonth] = [now().startOf('month'), now().endOf('month')];
+          preselects[this.i18n.datePreselectLastMonth] = [now().subtract(1, 'month').startOf('month'), now().subtract(1, 'month').endOf('month')];
+          preselects[this.i18n.datePreselectPrevious3d] = [now().subtract(3, 'days').startOf('day'), now().subtract(1, 'days').endOf('day')];
+          preselects[this.i18n.datePreselectPrevious4d] = [now().subtract(4, 'days').startOf('day'), now().subtract(1, 'days').endOf('day')];
+          preselects[this.i18n.datePreselectPrevious7d] = [now().subtract(7, 'days').startOf('day'), now().subtract(1, 'days').endOf('day')];
+          preselects[this.i18n.datePreselectPrevious30d] = [now().subtract(30, 'days').startOf('day'), now().subtract(1, 'days').endOf('day')];
+          preselects[this.i18n.datePreselect3dToNow] = [now().subtract(3, 'days'), now()];
+          preselects[this.i18n.datePreselect4dToNow] = [now().subtract(4, 'days'), now()];
+          preselects[this.i18n.datePreselect7dToNow] = [now().subtract(7, 'days'), now()];
+          preselects[this.i18n.datePreselect30dToNow] = [now().subtract(30, 'days'), now()];
           return preselects;
         },
         applyDateRangePickerA11y(picker) {
@@ -2330,10 +2351,19 @@ $(document).ready(function () {
             return new Date(a[field]) - new Date(b[field]);
           }
         },
-        dateToRange(d) {
-          const before = moment(d).subtract(1, 'second').format(this.i18n.timePickerFormat);
-          const after = moment(d).add(1, 'second').format(this.i18n.timePickerFormat);
-          return `${before} - ${after}`;
+        getZone() {
+          return localStorage['timezone'] || moment.tz.guess();
+        },
+        // Route query pieces for a link into Hunt: the range text plus the zone it is written in.
+        getDateRangeQuery(start, end, zone) {
+          const fmt = this.i18n.timePickerFormat;
+          return { t: moment(start).tz(zone).format(fmt) + ' - ' + moment(end).tz(zone).format(fmt), z: zone };
+        },
+        getLastHourRangeQuery(zone) {
+          return this.getDateRangeQuery(moment().subtract(1, 'hours'), moment(), zone);
+        },
+        dateToRangeQuery(d, zone) {
+          return this.getDateRangeQuery(moment(d).subtract(1, 'second'), moment(d).add(1, 'second'), zone);
         },
         async export(params, beginDate, endDate) {
           this.startLoading();
@@ -2418,7 +2448,6 @@ $(document).ready(function () {
           formatTimestamp: this.formatTimestamp,
           colorSeverity: this.colorSeverity,
           colorizeChip: this.colorizeChip,
-          dateToRange: this.dateToRange,
         };
 
         // Register these functions globally

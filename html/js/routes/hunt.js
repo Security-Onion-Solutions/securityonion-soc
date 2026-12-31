@@ -10,6 +10,14 @@ const RELATIVE_TIME_HOURS = 30;
 const RELATIVE_TIME_DAYS = 40;
 const RELATIVE_TIME_WEEKS = 50;
 const RELATIVE_TIME_MONTHS = 60;
+const RELATIVE_TIME_UNIT_NAMES = {
+  [RELATIVE_TIME_SECONDS]: 'seconds',
+  [RELATIVE_TIME_MINUTES]: 'minutes',
+  [RELATIVE_TIME_HOURS]: 'hours',
+  [RELATIVE_TIME_DAYS]: 'days',
+  [RELATIVE_TIME_WEEKS]: 'weeks',
+  [RELATIVE_TIME_MONTHS]: 'months',
+};
 const FILTER_INCLUDE = 'INCLUDE';
 const FILTER_EXCLUDE = 'EXCLUDE';
 const FILTER_EXACT = 'EXACT';
@@ -399,7 +407,7 @@ const huntComponent = {
         this.query = this.queries[0].query;
       }
       this.actions = params["actions"] || [];
-      this.zone = moment.tz.guess();
+      this.zone = this.$root.getZone();
 
       this.loadLocalSettings();
       
@@ -499,7 +507,7 @@ const huntComponent = {
         this.loadData();
       };
       if (this.isCategory('detections')) {
-        this.dateRange = moment(0).format(this.i18n.timePickerFormat) + " - " + moment().format(this.i18n.timePickerFormat);
+        this.dateRange = moment.tz(0, this.zone).format(this.i18n.timePickerFormat) + " - " + moment.tz(this.zone).format(this.i18n.timePickerFormat);
       } else if (this.relativeTimeEnabled) {
         this.dateRange = '';
         this.dateRange = this.getStartDate().format(this.i18n.timePickerFormat) + " - " + this.getEndDate().format(this.i18n.timePickerFormat);
@@ -2125,37 +2133,16 @@ const huntComponent = {
       this.notifyInputsChanged();
     },
     getEndDate() {
-      if (this.dateRange != '') {
-        var pieces = this.dateRange.split(" - ");
-        if (pieces.length == 2) {
-          return moment(pieces[1], this.i18n.timePickerFormat);
-        }
-      }
-      return moment();
+      return this.$root.getDateRangeEnd(this.dateRange, this.zone);
     },
     getStartDate() {
-      if (this.dateRange != '') {
-        var pieces = this.dateRange.split(" - ");
-        if (pieces.length == 2) {
-          return moment(pieces[0], this.i18n.timePickerFormat);
-        }
-      }
-      var unit = "hour";
-      switch (this.relativeTimeUnit) {
-        case RELATIVE_TIME_SECONDS: unit = "seconds"; break;
-        case RELATIVE_TIME_MINUTES: unit = "minutes"; break;
-        case RELATIVE_TIME_HOURS: unit = "hours"; break;
-        case RELATIVE_TIME_DAYS: unit = "days"; break;
-        case RELATIVE_TIME_WEEKS: unit = "weeks"; break;
-        case RELATIVE_TIME_MONTHS: unit = "months"; break;
-      }
-      return moment().subtract(this.relativeTimeValue, unit);
+      return this.$root.getDateRangeStart(this.dateRange, this.zone, this.relativeTimeValue, RELATIVE_TIME_UNIT_NAMES[this.relativeTimeUnit]);
     },
     setupDateRangePicker() {
       if (this.relativeTimeEnabled) return;
 
       $('#huntdaterange').daterangepicker({
-        ranges: this.$root.generateDatePickerPreselects(),
+        ranges: this.$root.generateDatePickerPreselects(this.zone),
         timePicker: true,
         timePickerSeconds: true,
         endDate: this.getEndDate(),
@@ -2374,6 +2361,10 @@ const huntComponent = {
     saveTimezone() {
       localStorage['timezone'] = this.zone;
     },
+    zoneChanged() {
+      this.saveTimezone();
+      this.setupDateRangePicker();
+    },
     async toggleShowDetailsPanel() {
       this.saveLocalSettings();
       await this.$nextTick();
@@ -2398,9 +2389,6 @@ const huntComponent = {
       this.saveSetting('collapsedSections', JSON.stringify(this.collapsedSections), '[]');
     },
     loadLocalSettings() {
-      // Global settings
-      if (localStorage['timezone']) this.zone = localStorage['timezone'];
-
       // Module settings
       var prefix = 'settings.' + this.category;
       if (localStorage[prefix + '.groupBySortBy']) this.groupBySortBy = localStorage[prefix + '.groupBySortBy'];
@@ -2818,6 +2806,13 @@ const huntComponent = {
         this.$root.showError(e);
       }
     },
+    buildDetectionEngineHuntLink(engine) {
+      const query = this.$root.getLastHourRangeQuery(this.zone);
+      query.q = this.buildDetectionEngineHuntQuery(engine);
+      query.socExcludeToggle = false;
+      query.detectionsExcludeToggle = false;
+      return { name: 'hunt', query: query };
+    },
     buildDetectionEngineHuntQuery(engine) {
       const status = this.$root.getDetectionEngineStatus(engine);
 
@@ -3149,13 +3144,14 @@ const huntComponent = {
         name: 'hunt',
         query: {
           q: question.oqlQuery,
+          z: this.zone,
         },
       };
 
       if (question.range) {
         payload.query.t = this.buildQuestionRange(event, question.range);
       } else {
-        payload.query.t = this.dateToRange(this.getEventTimestamp(event));
+        payload.query.t = this.$root.dateToRangeQuery(this.getEventTimestamp(event), this.zone).t;
       }
 
       return payload;

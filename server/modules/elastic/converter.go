@@ -384,6 +384,17 @@ func flatten(fieldDefs map[string]*FieldDefinition, data map[string]interface{})
 	return fieldMap
 }
 
+// setEventTime reads the event's time from its payload. The timestamp text ends in a
+// literal Z, so the time must be converted to UTC before it is formatted.
+func setEventTime(event *model.EventRecord) {
+	if event.Payload["@timestamp"] != nil {
+		event.Time, _ = time.Parse(time.RFC3339, event.Payload["@timestamp"].(string))
+	} else if event.Payload["timestamp"] != nil {
+		event.Time, _ = time.Parse(time.RFC3339, event.Payload["timestamp"].(string))
+	}
+	event.Timestamp = event.Time.UTC().Format("2006-01-02T15:04:05.000Z")
+}
+
 func convertFromElasticResults(fieldDefs map[string]*FieldDefinition, esJson string, results *model.EventSearchResults, allowTimeout bool) error {
 	esResults := make(map[string]interface{})
 	err := json.LoadJson([]byte(esJson), &esResults)
@@ -429,12 +440,7 @@ func convertFromElasticResults(fieldDefs map[string]*FieldDefinition, esJson str
 			event.Sort = esRecord["sort"].([]interface{})
 		}
 
-		if event.Payload["@timestamp"] != nil {
-			event.Time, _ = time.Parse(time.RFC3339, event.Payload["@timestamp"].(string))
-		} else if event.Payload["timestamp"] != nil {
-			event.Time, _ = time.Parse(time.RFC3339, event.Payload["timestamp"].(string))
-		}
-		event.Timestamp = event.Time.Format("2006-01-02T15:04:05.000Z")
+		setEventTime(event)
 		results.Events = append(results.Events, event)
 	}
 
@@ -510,12 +516,7 @@ func convertFromElasticScrollResults(fieldDefs map[string]*FieldDefinition, esJs
 			event.Sort = esRecord["sort"].([]interface{})
 		}
 
-		if event.Payload["@timestamp"] != nil {
-			event.Time, _ = time.Parse(time.RFC3339, event.Payload["@timestamp"].(string))
-		} else if event.Payload["timestamp"] != nil {
-			event.Time, _ = time.Parse(time.RFC3339, event.Payload["timestamp"].(string))
-		}
-		event.Timestamp = event.Time.Format("2006-01-02T15:04:05.000Z")
+		setEventTime(event)
 		results.Events = append(results.Events, event)
 	}
 

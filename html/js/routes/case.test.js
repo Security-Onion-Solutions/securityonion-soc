@@ -1054,13 +1054,19 @@ test('huntCase', () => {
       },
     }
   ];
+  // Browser in US/Eastern, UI zone Tokyo: the range must be written in the UI zone.
+  moment.tz.setDefault('America/New_York');
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+  localStorage['timezone'] = 'Asia/Tokyo';
   let navObj = comp.huntCase();
+  localStorage.removeItem('timezone');
+  jest.useRealTimers();
+  moment.tz.setDefault('UTC');
   expect(navObj.name).toBe('hunt');
   expect(navObj.query.caseExcludeToggle).toBe('false');
   expect(navObj.query.q).toBe('so_related.caseId:"myCaseId" AND NOT _exists_:"so_audit_doc_id" | groupby so_related.fields.event.module | groupby so_related.fields.event.dataset');
-  const parts = navObj.query.t.split('-');
-  expect(new Date(parts[0])).not.toBeNaN();
-  expect(new Date(parts[1])).not.toBeNaN();
+  expect(navObj.query.t).toBe('2025/02/04 06:31:02 AM - 2026/12/17 01:34:00 AM');
+  expect(navObj.query.z).toBe('Asia/Tokyo');
 
   comp.caseObj.id = 'myOtherCaseId';
   comp.associations.events = [];

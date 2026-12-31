@@ -23,6 +23,24 @@ test('isKind', () => {
 	expect(comp.isKind('pcap')).toBe(true);
 });
 
+test('setupDateRangePicker uses browser zone preselects', () => {
+	const origPreselects = comp.$root.generateDatePickerPreselects;
+	const orig$ = global.$;
+	comp.$root.generateDatePickerPreselects = jest.fn().mockReturnValue({});
+	const element = { daterangepicker: jest.fn(), on: jest.fn(), 0: { value: 'picked' } };
+	global.$ = jest.fn(() => element);
+	comp.form.timeframe = '';
+
+	comp.setupDateRangePicker();
+	global.$ = orig$;
+	const preselects = comp.$root.generateDatePickerPreselects;
+	comp.$root.generateDatePickerPreselects = origPreselects;
+
+	expect(preselects).toHaveBeenCalledWith(moment.tz.guess());
+	expect(element.daterangepicker).toHaveBeenCalledWith(expect.objectContaining({ ranges: {} }));
+	expect(comp.form.timeframe).toBe('picked');
+});
+
 test('addJob', async () => {
 	resetPapi();
 	const mock = mockPapi('post', { data: 'addJobResponse' });
