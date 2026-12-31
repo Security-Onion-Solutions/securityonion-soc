@@ -450,6 +450,9 @@ func (s *AlarmstoreImpl) EvaluateAlarms(ctx context.Context) error {
 				val = nodeVal
 				valStr = FormatMetricValue(val, alarm.Threshold)
 				breached = EvaluateCondition(alarm.Operator, alarm.Threshold, val)
+				if breached && epsSuppressed(alarm.Metric, node, pm) {
+					breached = false
+				}
 			}
 
 			var state *model.AlarmState

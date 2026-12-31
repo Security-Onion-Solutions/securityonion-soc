@@ -645,3 +645,173 @@ func TestAlarmstore_UpdateAlarm_WaitsForEvaluation(t *testing.T) {
 	assert.Equal(t, "99", alarms[0].Threshold)
 	assert.Equal(t, "disk", alarms[1].ID)
 }
+
+func TestEpsSuppressed(t *testing.T) {
+	ingestOff := NewPostgresMetrics(nil)
+	ingestOff.Init(0, 0, false)
+	ingestOn := NewPostgresMetrics(nil)
+	manager := &model.Node{Role: "so-manager"}
+	managerhype := &model.Node{Role: "so-managerhype"}
+	standalone := &model.Node{Role: "so-standalone"}
+
+	assert.True(t, epsSuppressed("eps", manager, ingestOff))
+	assert.True(t, epsSuppressed("eps", managerhype, ingestOff))
+	assert.False(t, epsSuppressed("eps", standalone, ingestOff))
+	assert.False(t, epsSuppressed("eps", manager, ingestOn))
+	assert.False(t, epsSuppressed("eps", manager, nil))
+	assert.False(t, epsSuppressed("cpu", manager, ingestOff))
+}
+
+// epsReportedMetrics seeds each node's consumption EPS from its ConsumptionEps field and runs
+// UpdateNodeMetrics so the node is marked reported, mirroring a grid whose hosts all report EPS.
+func epsReportedMetrics(managerIngestEnabled bool, nodes ...*model.Node) *PostgresMetrics {
+	pm := newCachedPostgresMetrics()
+	pm.Init(600000, 600, managerIngestEnabled)
+	for _, node := range nodes {
+		pm.consumptionEps[node.Id] = node.ConsumptionEps
+		pm.UpdateNodeMetrics(context.Background(), node)
+	}
+	return pm
+}
+
+func TestAlarmstore_EvaluateAlarms_EpsSuppressionAcrossOperators(t *testing.T) {
+	defer licensing.Shutdown()
+	licensing.Test(licensing.FEAT_NTF, 0, 0, "", "")
+
+	tests := []struct {
+		name       string
+		role       string
+		operator   string
+		threshold  string
+		eps        int
+		expectFire bool
+	}{
+		{name: "manager below", role: "so-manager", operator: "lt", threshold: "1", eps: 0},
+		{name: "managerhype below", role: "so-managerhype", operator: "lt", threshold: "1", eps: 0},
+		{name: "manager above", role: "so-manager", operator: "gt", threshold: "10", eps: 50},
+		{name: "managerhype equals", role: "so-managerhype", operator: "eq", threshold: "50", eps: 50},
+		{name: "searchnode above still fires", role: "so-searchnode", operator: "gt", threshold: "10", eps: 50, expectFire: true},
+		{name: "managersearch below still fires", role: "so-managersearch", operator: "lt", threshold: "1", eps: 0, expectFire: true},
+		{name: "standalone above still fires", role: "so-standalone", operator: "gt", threshold: "10", eps: 50, expectFire: true},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			for _, ingestOn := range []bool{false, true} {
+				node := &model.Node{Id: "node-" + test.role, Role: test.role, ConsumptionEps: test.eps}
+				pm := epsReportedMetrics(ingestOn, node)
+
+				sdb := newStateDB()
+				store, notifier := newEvalStore(t, []model.Alarm{testAlarm("eps", "eps", "consumption_eps", test.operator, test.threshold)}, []*model.Node{node}, pm, sdb)
+				require.NoError(t, store.EvaluateAlarms(context.Background()))
+				if test.expectFire || ingestOn {
+					assert.Equal(t, []string{node.Id}, notifiedNodes(notifier), "ingestOn=%v", ingestOn)
+					state := sdb.get("eps", node.Id)
+					require.NotNil(t, state, "ingestOn=%v", ingestOn)
+					assert.Equal(t, model.AlarmStatusActive, state.Status)
+				} else {
+					assert.Empty(t, notifiedNodes(notifier), "ingestOn=%v", ingestOn)
+					assert.Nil(t, sdb.get("eps", node.Id), "ingestOn=%v", ingestOn)
+				}
+			}
+		})
+	}
+}
+
+func TestAlarmstore_EvaluateAlarms_EpsNodeIdTargetedAlarm(t *testing.T) {
+	defer licensing.Shutdown()
+	licensing.Test(licensing.FEAT_NTF, 0, 0, "", "")
+
+	manager := &model.Node{Id: "manager", Role: "so-manager", ConsumptionEps: 0}
+	pm := epsReportedMetrics(false, manager)
+
+	alarm := testAlarm("eps", "eps", "consumption_eps", "lt", "1")
+	alarm.NodeID = manager.Id
+
+	sdb := newStateDB()
+	store, notifier := newEvalStore(t, []model.Alarm{alarm}, []*model.Node{manager}, pm, sdb)
+	require.NoError(t, store.EvaluateAlarms(context.Background()))
+	assert.Empty(t, notifiedNodes(notifier))
+	assert.Nil(t, sdb.get("eps", "manager"))
+}
+
+func TestAlarmstore_EvaluateAlarms_Eps(t *testing.T) {
+	defer licensing.Shutdown()
+	licensing.Test(licensing.FEAT_NTF, 0, 0, "", "")
+
+	newEpsMetrics := func(managerIngestEnabled bool, nodes ...*model.Node) *PostgresMetrics {
+		pm := newCachedPostgresMetrics()
+		pm.Init(600000, 600, managerIngestEnabled)
+		for _, node := range nodes {
+			pm.consumptionEps[node.Id] = 0
+			pm.UpdateNodeMetrics(context.Background(), node)
+		}
+		return pm
+	}
+
+	t.Run("reported node at 0 eps triggers", func(t *testing.T) {
+		search := &model.Node{Id: "search", Role: "so-searchnode", ConsumptionEps: 50}
+		sensor := &model.Node{Id: "sensor", Role: "so-sensor"}
+		pm := newEpsMetrics(true, search)
+		pm.UpdateNodeMetrics(context.Background(), sensor)
+		assert.Equal(t, 0, search.ConsumptionEps)
+
+		sdb := newStateDB()
+		store, notifier := newEvalStore(t, []model.Alarm{testAlarm("eps", "eps", "consumption_eps", "lt", "1")}, []*model.Node{search, sensor}, pm, sdb)
+		require.NoError(t, store.EvaluateAlarms(context.Background()))
+		assert.Equal(t, []string{"search"}, notifiedNodes(notifier))
+		assert.Nil(t, sdb.get("eps", "sensor"))
+		state := sdb.get("eps", "search")
+		require.NotNil(t, state)
+		assert.Equal(t, model.AlarmStatusActive, state.Status)
+		assert.Equal(t, "consumption_eps", state.MetricKey)
+	})
+
+	t.Run("manager ingest off creates no manager state", func(t *testing.T) {
+		manager := &model.Node{Id: "manager", Role: "so-manager"}
+		standalone := &model.Node{Id: "standalone", Role: "so-standalone"}
+		pm := newEpsMetrics(false, manager, standalone)
+
+		sdb := newStateDB()
+		store, notifier := newEvalStore(t, []model.Alarm{testAlarm("eps", "eps", "", "lt", "1")}, []*model.Node{manager, standalone}, pm, sdb)
+		require.NoError(t, store.EvaluateAlarms(context.Background()))
+		assert.Equal(t, []string{"standalone"}, notifiedNodes(notifier))
+		assert.Nil(t, sdb.get("eps", "manager"))
+	})
+
+	t.Run("manager ingest off clears an active manager state", func(t *testing.T) {
+		manager := &model.Node{Id: "managerhype", Role: "so-managerhype"}
+		pm := newEpsMetrics(false, manager)
+
+		triggered := time.Now().Add(-time.Hour)
+		sdb := newStateDB(&model.AlarmState{
+			AlarmID:     "eps",
+			NodeID:      "managerhype",
+			Status:      model.AlarmStatusActive,
+			TriggeredAt: &triggered,
+		})
+		store, notifier := newEvalStore(t, []model.Alarm{testAlarm("eps", "eps", "consumption_eps", "lt", "1")}, []*model.Node{manager}, pm, sdb)
+		require.NoError(t, store.EvaluateAlarms(context.Background()))
+		assert.Empty(t, notifiedNodes(notifier))
+		state := sdb.get("eps", "managerhype")
+		require.NotNil(t, state)
+		assert.Equal(t, model.AlarmStatusOk, state.Status)
+		assert.NotNil(t, state.ClearedAt)
+	})
+
+	t.Run("removed metrics create no state", func(t *testing.T) {
+		search := &model.Node{Id: "search", Role: "so-searchnode"}
+		pm := newEpsMetrics(true, search)
+
+		sdb := newStateDB()
+		alarms := []model.Alarm{
+			testAlarm("failed", "failed_events", "failed_events", "gte", "0"),
+			testAlarm("production", "eps", "production_eps", "gte", "0"),
+		}
+		store, notifier := newEvalStore(t, alarms, []*model.Node{search}, pm, sdb)
+		require.NoError(t, store.EvaluateAlarms(context.Background()))
+		assert.Empty(t, notifiedNodes(notifier))
+		assert.Nil(t, sdb.get("failed", "search"))
+		assert.Nil(t, sdb.get("production", "search"))
+	})
+}

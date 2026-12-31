@@ -134,49 +134,6 @@ func TestStore_IsMissingRelationError(t *testing.T) {
 	})))
 }
 
-func TestStore_TableExists(t *testing.T) {
-	ctx := context.Background()
-
-	t.Run("nil db returns false", func(t *testing.T) {
-		s := &Store{}
-		assert.False(t, s.TableExists(ctx, "telegraf", "raid"))
-	})
-
-	t.Run("table exists", func(t *testing.T) {
-		mockDb := &MockDB{
-			QueryRowFunc: func(ctx context.Context, sql string, args ...any) db.Row {
-				assert.Contains(t, sql, "to_regclass")
-				assert.Equal(t, "telegraf.raid", args[0])
-				return &MockRow{values: []interface{}{true}}
-			},
-		}
-		s := New(mockDb)
-		assert.True(t, s.TableExists(ctx, "telegraf", "raid"))
-	})
-
-	t.Run("table does not exist", func(t *testing.T) {
-		mockDb := &MockDB{
-			QueryRowFunc: func(ctx context.Context, sql string, args ...any) db.Row {
-				assert.Contains(t, sql, "to_regclass")
-				assert.Equal(t, "telegraf.raid", args[0])
-				return &MockRow{values: []interface{}{false}}
-			},
-		}
-		s := New(mockDb)
-		assert.False(t, s.TableExists(ctx, "telegraf", "raid"))
-	})
-
-	t.Run("scan error returns false", func(t *testing.T) {
-		mockDb := &MockDB{
-			QueryRowFunc: func(ctx context.Context, sql string, args ...any) db.Row {
-				return &MockRow{err: errors.New("db error")}
-			},
-		}
-		s := New(mockDb)
-		assert.False(t, s.TableExists(ctx, "telegraf", "raid"))
-	})
-}
-
 type MockRow struct {
 	values []interface{}
 	err    error
@@ -214,7 +171,7 @@ type MockRows struct {
 	err   error
 }
 
-func (m *MockRows) Close() {}
+func (m *MockRows) Close()     {}
 func (m *MockRows) Err() error { return m.err }
 func (m *MockRows) Next() bool {
 	m.index++
@@ -262,9 +219,9 @@ func (m *MockDB) Query(ctx context.Context, sql string, args ...any) (db.Rows, e
 	}
 	return &MockRows{}, nil
 }
-func (m *MockDB) Begin(ctx context.Context) (db.Tx, error) { return nil, nil }
+func (m *MockDB) Begin(ctx context.Context) (db.Tx, error)                      { return nil, nil }
 func (m *MockDB) Migrate(ctx context.Context, fs embed.FS, module string) error { return nil }
-func (m *MockDB) Close() {}
+func (m *MockDB) Close()                                                        {}
 
 func contains(s, substr string) bool {
 	if len(substr) == 0 {

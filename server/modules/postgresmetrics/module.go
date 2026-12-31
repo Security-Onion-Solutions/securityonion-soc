@@ -53,6 +53,7 @@ func (mod *PostgresMetricsModule) Init(cfg module.ModuleConfig) error {
 
 	cacheExpirationMs := module.GetIntDefault(cfg, "cacheExpirationMs", DEFAULT_CACHE_EXPIRATION_MS)
 	maxMetricAgeSeconds := module.GetIntDefault(cfg, "maxMetricAgeSeconds", DEFAULT_MAX_METRIC_AGE_SECONDS)
+	managerIngestEnabled := module.GetBoolDefault(cfg, "managerIngestEnabled", true)
 
 	if mod.server != nil {
 		if mod.server.Config.ClientParams.GridParams.MetricsDashboard == nil || len(mod.server.Config.ClientParams.GridParams.MetricsDashboard.Panels) == 0 {
@@ -93,7 +94,7 @@ func (mod *PostgresMetricsModule) Init(cfg module.ModuleConfig) error {
 		mod.metrics.SetStore(mod.metricsStore)
 	}
 
-	mod.metrics.Init(cacheExpirationMs, maxMetricAgeSeconds)
+	mod.metrics.Init(cacheExpirationMs, maxMetricAgeSeconds, managerIngestEnabled)
 
 	// Alarm states store (uses default SOC postgres DB connection)
 	var alarmDBStore *database.Store

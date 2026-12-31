@@ -287,6 +287,18 @@ func TestIsManager(tester *testing.T) {
 	assert.False(tester, node.IsManager())
 }
 
+func TestIsPureManager(tester *testing.T) {
+	node := NewNode("")
+	for _, role := range []string{"so-manager", "so-managerhype"} {
+		node.Role = role
+		assert.True(tester, node.IsPureManager(), role)
+	}
+	for _, role := range []string{"so-standalone", "so-managersearch", "so-eval", "so-import", "so-searchnode", "so-receiver", "so-heavynode", "so-sensor", "so-fleet", "so-idh", "so-hypervisor", "manager", ""} {
+		node.Role = role
+		assert.False(tester, node.IsPureManager(), role)
+	}
+}
+
 func TestHasMonitorInterface(tester *testing.T) {
 	node := NewNode("")
 	for _, role := range []string{"so-eval", "so-standalone", "so-sensor", "so-heavynode"} {

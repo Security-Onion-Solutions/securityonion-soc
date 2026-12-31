@@ -13,7 +13,7 @@ import (
 	"github.com/apex/log"
 )
 
-func (s *Store) FetchStringValues(ctx context.Context, table, field, tagField, tagVal string, startTime time.Time, valueField ...string) map[string]string {
+func (s *Store) FetchStringValues(ctx context.Context, table, field, tagField, tagVal string, startTime time.Time, valueField ...string) (map[string]string, error) {
 	res := make(map[string]string)
 	valFld := field
 	if len(valueField) > 0 && valueField[0] != "" {
@@ -38,7 +38,10 @@ func (s *Store) FetchStringValues(ctx context.Context, table, field, tagField, t
 	rows, err := s.db.Query(ctx, q, args...)
 	if err != nil {
 		s.handleQueryError(err, "FetchStringValues")
-		return res
+		if s.isMissingRelationError(err) {
+			return res, nil
+		}
+		return nil, err
 	}
 	defer rows.Close()
 
@@ -50,6 +53,10 @@ func (s *Store) FetchStringValues(ctx context.Context, table, field, tagField, t
 			log.Warnf("Postgres metrics: FetchStringValues scan failed: %v", err)
 		}
 	}
+	if err := rows.Err(); err != nil {
+		s.handleQueryError(err, "FetchStringValues rows")
+		return nil, err
+	}
 	log.Debugf("Postgres metrics: FetchStringValues query returned %d results", len(res))
-	return res
+	return res, nil
 }

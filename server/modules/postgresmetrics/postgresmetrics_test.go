@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/security-onion-solutions/securityonion-soc/db"
 	"github.com/security-onion-solutions/securityonion-soc/licensing"
 	"github.com/security-onion-solutions/securityonion-soc/model"
@@ -116,9 +117,25 @@ func (m *MockDB) Close()                                                        
 func TestPostgresMetrics_Init(t *testing.T) {
 	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
 	pm := NewPostgresMetrics(srv)
-	pm.Init(10000, 600)
+	assert.True(t, pm.ManagerIngestEnabled())
+
+	pm.Init(10000, 600, false)
 	assert.Equal(t, 10000, pm.cacheExpirationMs)
 	assert.Equal(t, 600, pm.maxMetricAgeSeconds)
+	assert.False(t, pm.ManagerIngestEnabled())
+
+	pm.Init(10000, 600, true)
+	assert.True(t, pm.ManagerIngestEnabled())
+}
+
+func TestPostgresMetricsModule_Init_ManagerIngestEnabled(t *testing.T) {
+	mod := NewPostgresMetricsModule(server.NewFakeAuthorizedServer(make(map[string][]string)))
+	assert.NoError(t, mod.Init(map[string]interface{}{}))
+	assert.True(t, mod.metrics.ManagerIngestEnabled())
+
+	mod = NewPostgresMetricsModule(server.NewFakeAuthorizedServer(make(map[string][]string)))
+	assert.NoError(t, mod.Init(map[string]interface{}{"managerIngestEnabled": false}))
+	assert.False(t, mod.metrics.ManagerIngestEnabled())
 }
 
 func TestPostgresMetrics_GetTimeSeriesMetrics(t *testing.T) {
@@ -135,7 +152,7 @@ func TestPostgresMetrics_GetTimeSeriesMetrics(t *testing.T) {
 	}
 	srv.DB = mockDb
 	pm := NewPostgresMetrics(srv)
-	pm.Init(10000, 600)
+	pm.Init(10000, 600, true)
 
 	ctx := context.Background()
 	startTime := time.Now().Add(-1 * time.Hour)
@@ -226,7 +243,10 @@ func TestPostgresMetrics_UpdateNodeMetrics_And_GetGridEps(t *testing.T) {
 				return &MockRows{rows: [][]interface{}{{"host1", `{"foo":"bar"}`}}}, nil
 			}
 			if contains(sql, "telegraf.consumptioneps") {
-				return &MockRows{rows: [][]interface{}{{"host1", 150}}}, nil
+				if contains(sql, "tag.tags->>'stage'") {
+					return &MockRows{rows: [][]interface{}{{"host1", 150}}}, nil
+				}
+				return &MockRows{rows: [][]interface{}{{"host1", 150}, {"recv1", 40}}}, nil
 			}
 			if contains(sql, "telegraf.elasticsearch_cluster_health") {
 				return &MockRows{rows: [][]interface{}{{"host1", "green"}}}, nil
@@ -261,7 +281,7 @@ func TestPostgresMetrics_UpdateNodeMetrics_And_GetGridEps(t *testing.T) {
 	srv.DB = mockDb
 
 	pm := NewPostgresMetrics(srv)
-	pm.Init(10000, 600)
+	pm.Init(10000, 600, true)
 
 	ctx := context.Background()
 
@@ -291,6 +311,14 @@ func TestPostgresMetrics_UpdateNodeMetrics_And_GetGridEps(t *testing.T) {
 	assert.Equal(t, model.NodeStatusOk, node.ProcessStatus)
 	assert.Equal(t, `{"foo":"bar"}`, node.ProcessJson)
 	assert.Equal(t, model.NodeStatusOk, node.EventstoreStatus)
+	assert.Equal(t, 150, node.ConsumptionEps)
+	assert.True(t, pm.HasReported("host1", metricKeyConsumptionEps))
+
+	receiver := &model.Node{Id: "recv1", Role: "so-receiver"}
+	pm.UpdateNodeMetrics(ctx, receiver)
+	assert.Equal(t, 40, receiver.ConsumptionEps)
+	assert.True(t, pm.HasReported("recv1", metricKeyConsumptionEps))
+	assert.Equal(t, 150, pm.GetGridEps(ctx))
 }
 
 func TestPostgresMetrics_GetGridEps_SearchStageOnly(t *testing.T) {
@@ -328,7 +356,7 @@ func TestPostgresMetrics_GetGridEps_SearchStageOnly(t *testing.T) {
 		}
 
 		pm := NewPostgresMetrics(srv)
-		pm.Init(10000, 600)
+		pm.Init(10000, 600, true)
 
 		eps := pm.GetGridEps(context.Background())
 		assert.Equal(t, 1, filteredQueries)
@@ -406,7 +434,7 @@ func TestPostgresMetrics_UpdateNodeMetrics_LicenseFeatures(t *testing.T) {
 			}
 
 			pm := NewPostgresMetrics(srv)
-			pm.Init(10000, 600)
+			pm.Init(10000, 600, true)
 
 			node := &model.Node{
 				Id:               "host1",
@@ -419,94 +447,111 @@ func TestPostgresMetrics_UpdateNodeMetrics_LicenseFeatures(t *testing.T) {
 	}
 }
 
-func TestPostgresMetrics_UpdateNodeMetrics_MissingRaidTable(t *testing.T) {
-	raidQueried := false
-	mockDb := &MockDB{
-		QueryRowFunc: func(sql string, args ...interface{}) db.Row {
-			if contains(sql, "to_regclass") {
-				return &MockRow{values: []interface{}{false}}
-			}
-			return &MockRow{}
-		},
+func TestPostgresMetrics_UpdateCache_MissingRaidTable(t *testing.T) {
+	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
+	srv.DB = &MockDB{
 		QueryFunc: func(sql string, args ...interface{}) (db.Rows, error) {
 			if contains(sql, "telegraf.raid") {
-				raidQueried = true
-				return nil, errors.New("should not be called when table does not exist")
+				return nil, &pgconn.PgError{Code: "42P01"}
 			}
-			if contains(sql, "telegraf.cpu") {
-				return &MockRows{rows: [][]interface{}{{"host1", 95.0}}}, nil
-			}
-			if contains(sql, "telegraf.mem") || contains(sql, "telegraf.swap") {
-				return &MockRows{rows: [][]interface{}{{"host1", 50.0}}}, nil
-			}
-			if contains(sql, "telegraf.system") {
-				if contains(sql, "load1") || contains(sql, "load5") || contains(sql, "load15") {
-					return &MockRows{rows: [][]interface{}{{"host1", 1.0}}}, nil
-				}
-				if contains(sql, "uptime") {
-					return &MockRows{rows: [][]interface{}{{"host1", 3600}}}, nil
-				}
-			}
-			if contains(sql, "telegraf.disk") {
-				if contains(sql, "total") {
-					return &MockRows{rows: [][]interface{}{{"host1", 100000000000.0}}}, nil // 100GB in bytes
-				}
-				return &MockRows{rows: [][]interface{}{{"host1", 45.0}}}, nil // 45% used
-			}
-			if contains(sql, "telegraf.sostatus") {
-				if contains(sql, "fields->>'status'") {
-					return &MockRows{rows: [][]interface{}{{"host1", 0}}}, nil
-				}
-				return &MockRows{rows: [][]interface{}{{"host1", `{"foo":"bar"}`}}}, nil
-			}
-			if contains(sql, "telegraf.consumptioneps") {
-				return &MockRows{rows: [][]interface{}{{"host1", 150}}}, nil
-			}
-			if contains(sql, "telegraf.elasticsearch_cluster_health") {
-				return &MockRows{rows: [][]interface{}{{"host1", "green"}}}, nil
-			}
-			if contains(sql, "telegraf.node_config") {
-				return &MockRows{rows: [][]interface{}{{"host1", "eth0", "eth1"}}}, nil
-			}
-			if contains(sql, "telegraf.net") {
-				return &MockRows{rows: [][]interface{}{
-					{"host1", "eth0", 1000000.0, 500000.0, 0.0},
-					{"host1", "eth1", 2000000.0, 0.0, 5.0},
-				}}, nil
-			}
-			if contains(sql, "telegraf.pcapage") || contains(sql, "telegraf.suridrop") || contains(sql, "telegraf.zeekdrop") || contains(sql, "telegraf.zeekcaptureloss") || contains(sql, "telegraf.elasticsearch_indices") || contains(sql, "telegraf.influxsize") {
-				return &MockRows{rows: [][]interface{}{{"host1", 1.0}}}, nil
-			}
-			if contains(sql, "telegraf.surirules") {
-				if contains(sql, "loaded") || contains(sql, "failed") {
-					return &MockRows{rows: [][]interface{}{{"host1", 0}}}, nil
-				}
-				return &MockRows{rows: [][]interface{}{{"host1", "loaded"}}}, nil
-			}
-			if contains(sql, "telegraf.redisqueue") || contains(sql, "telegraf.salt") || contains(sql, "telegraf.os") || contains(sql, "telegraf.features") {
-				return &MockRows{rows: [][]interface{}{{"host1", 1}}}, nil
-			}
-			if contains(sql, "::bigint") || contains(sql, "::int") {
-				return &MockRows{rows: [][]interface{}{{"host1", 0}}}, nil
-			}
-			return &MockRows{rows: [][]interface{}{{"host1", 0.0}}}, nil
+			return &MockRows{}, nil
 		},
 	}
 
+	pm := NewPostgresMetrics(srv)
+	pm.Init(10000, 600, true)
+	pm.raidStatus = map[string]int{"host1": 0}
+
+	node := &model.Node{Id: "host1"}
+	pm.UpdateNodeMetrics(context.Background(), node)
+
+	assert.NotNil(t, pm.raidStatus)
+	assert.Empty(t, pm.raidStatus)
+	assert.Equal(t, model.NodeStatusUnknown, node.RaidStatus)
+}
+
+func TestPostgresMetrics_UpdateCache_FailedNetworkRatesKeepsTraffic(t *testing.T) {
+	failing := true
 	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
-	srv.DB = mockDb
+	srv.DB = &MockDB{
+		QueryFunc: func(sql string, args ...interface{}) (db.Rows, error) {
+			if failing && (contains(sql, "telegraf.node_config") || contains(sql, "telegraf.net")) {
+				return nil, errors.New("traffic query failed")
+			}
+			return &MockRows{}, nil
+		},
+	}
 
 	pm := NewPostgresMetrics(srv)
-	pm.Init(10000, 600)
+	pm.Init(0, 600, true)
+	pm.trafficMonInMbs["host1"] = 3
+	pm.trafficMonInDropsPps["host1"] = 4
+	pm.trafficManInMbs["host1"] = 5
+	pm.trafficManOutMbs["host1"] = 6
 
-	ctx := context.Background()
-	node := &model.Node{
-		Id:               "host1",
-		ConnectionStatus: model.NodeStatusOk,
+	sensor := &model.Node{Id: "host1", Role: "so-sensor"}
+	pm.UpdateNodeMetrics(context.Background(), sensor)
+	assert.Equal(t, 3.0, sensor.TrafficMonInMbs)
+	assert.Equal(t, 4.0, sensor.TrafficMonInDropsPps)
+	assert.Equal(t, 5.0, sensor.TrafficManInMbs)
+	assert.Equal(t, 6.0, sensor.TrafficManOutMbs)
+	assert.Equal(t, 3.0, pm.trafficMonInMbs["host1"])
+	assert.True(t, pm.HasReported("host1", metricKeyTrafficMonIn))
+	assert.True(t, pm.HasReported("host1", metricKeyTrafficManIn))
+
+	absent := &model.Node{Id: "host2", Role: "so-sensor", TrafficMonInMbs: 9, TrafficMonInDropsPps: 9, TrafficManInMbs: 9, TrafficManOutMbs: 9}
+	pm.UpdateNodeMetrics(context.Background(), absent)
+	assert.Equal(t, 0.0, absent.TrafficMonInMbs)
+	assert.Equal(t, 0.0, absent.TrafficMonInDropsPps)
+	assert.Equal(t, 0.0, absent.TrafficManInMbs)
+	assert.Equal(t, 0.0, absent.TrafficManOutMbs)
+
+	failing = false
+	pm.UpdateNodeMetrics(context.Background(), sensor)
+	assert.Equal(t, 0.0, sensor.TrafficMonInMbs)
+	assert.Equal(t, 0.0, sensor.TrafficMonInDropsPps)
+	assert.Equal(t, 0.0, sensor.TrafficManInMbs)
+	assert.Equal(t, 0.0, sensor.TrafficManOutMbs)
+	assert.NotContains(t, pm.trafficMonInMbs, "host1")
+}
+
+func TestPostgresMetrics_UpdateCache_FailedQueryKeepsPreviousValues(t *testing.T) {
+	failing := true
+	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
+	srv.DB = &MockDB{
+		QueryFunc: func(sql string, args ...interface{}) (db.Rows, error) {
+			if failing {
+				return nil, errors.New("connection reset")
+			}
+			return &MockRows{}, nil
+		},
 	}
-	pm.UpdateNodeMetrics(ctx, node)
 
-	assert.False(t, raidQueried, "telegraf.raid should not be queried when table does not exist")
+	pm := NewPostgresMetrics(srv)
+	pm.Init(0, 600, true)
+	fillAllCacheMaps(pm, "host1")
+	pm.searchConsumptionEps["host1"] = 1
+
+	node := &model.Node{Id: "host1"}
+	pm.UpdateNodeMetrics(context.Background(), node)
+	assert.Equal(t, 0, pm.raidStatus["host1"])
+	assert.Contains(t, pm.raidStatus, "host1")
+	assert.Equal(t, 1, pm.consumptionEps["host1"])
+	assert.Equal(t, 1, pm.searchConsumptionEps["host1"])
+	assert.Equal(t, "ok", pm.suriRulesStatus["host1"])
+	assert.Equal(t, 99.0, node.CpuUsedPct)
+	assert.Equal(t, 1, node.ConsumptionEps)
+	assert.Equal(t, model.NodeStatusOk, node.RaidStatus)
+
+	failing = false
+	pm.UpdateNodeMetrics(context.Background(), node)
+	assert.Empty(t, pm.raidStatus)
+	assert.Empty(t, pm.consumptionEps)
+	assert.Empty(t, pm.searchConsumptionEps)
+	assert.Empty(t, pm.suriRulesStatus)
+	assert.Empty(t, pm.cpuIdlePct)
+	assert.Equal(t, 0.0, node.CpuUsedPct)
+	assert.Equal(t, 0, node.ConsumptionEps)
 	assert.Equal(t, model.NodeStatusUnknown, node.RaidStatus)
 }
 
@@ -572,7 +617,7 @@ func TestPostgresMetricsModule_Start_Stop_EvaluationLoop(t *testing.T) {
 func TestPostgresMetrics_UpdateNodeMetrics_TrafficMonInDropsPps(t *testing.T) {
 	srv := server.NewFakeAuthorizedServer(make(map[string][]string))
 	pm := NewPostgresMetrics(srv)
-	pm.Init(600000, 600)
+	pm.Init(600000, 600, true)
 	pm.lastUpdate = time.Now()
 	pm.trafficMonInDropsPps = map[string]float64{"host1": 5}
 
@@ -582,12 +627,12 @@ func TestPostgresMetrics_UpdateNodeMetrics_TrafficMonInDropsPps(t *testing.T) {
 
 	other := &model.Node{Id: "host2", TrafficMonInDropsPps: 7}
 	pm.UpdateNodeMetrics(context.Background(), other)
-	assert.Equal(t, 7.0, other.TrafficMonInDropsPps)
+	assert.Equal(t, 0.0, other.TrafficMonInDropsPps)
 }
 
 func newCachedPostgresMetrics() *PostgresMetrics {
 	pm := NewPostgresMetrics(server.NewFakeAuthorizedServer(make(map[string][]string)))
-	pm.Init(600000, 600)
+	pm.Init(600000, 600, true)
 	pm.lastUpdate = time.Now()
 	return pm
 }
@@ -596,6 +641,7 @@ func fillAllCacheMaps(pm *PostgresMetrics, host string) {
 	pm.raidStatus[host] = 0
 	pm.processStatus[host] = 0
 	pm.eventstoreStatus[host] = "green"
+	pm.consumptionEps[host] = 1
 	pm.osNeedsRestart[host] = 0
 	pm.osUptime[host] = 1
 	pm.diskTotalRootGB[host] = 1
@@ -658,6 +704,111 @@ func TestPostgresMetrics_HasReported(t *testing.T) {
 	pm.UpdateNodeMetrics(context.Background(), sensor)
 	assert.True(t, pm.HasReported("sensor1", metricKeyPcapRetention))
 	assert.True(t, pm.HasReported("sensor1", metricKeyCpuUsed))
+	assert.Equal(t, 0.0, sensor.PcapDays)
+	assert.Equal(t, 0.0, sensor.CpuUsedPct)
+}
+
+func TestPostgresMetrics_UpdateNodeMetrics_StaleValuesReadZero(t *testing.T) {
+	pm := newCachedPostgresMetrics()
+	fillAllCacheMaps(pm, "sensor1")
+	pm.processJson["sensor1"] = "{}"
+
+	sensor := &model.Node{Id: "sensor1", Role: "so-sensor"}
+	pm.UpdateNodeMetrics(context.Background(), sensor)
+	assert.Equal(t, 1, sensor.ConsumptionEps)
+	assert.Equal(t, 99.0, sensor.CpuUsedPct)
+
+	absent := &model.Node{
+		Id:                   "absent",
+		Role:                 "so-sensor",
+		OsUptimeSeconds:      5,
+		DiskTotalRootGB:      5,
+		DiskUsedRootPct:      5,
+		DiskTotalNsmGB:       5,
+		DiskUsedNsmPct:       5,
+		CpuUsedPct:           5,
+		MemoryTotalGB:        5,
+		MemoryUsedPct:        5,
+		SwapTotalGB:          5,
+		SwapUsedPct:          5,
+		PcapDays:             5,
+		SuriLossPct:          5,
+		ZeekLossPct:          5,
+		CaptureLossPct:       5,
+		SuriRulesLoaded:      5,
+		SuriRulesFailed:      5,
+		SuriRulesReloadTime:  "then",
+		SuriRulesStatus:      "ok",
+		ConsumptionEps:       5,
+		RedisQueueSize:       5,
+		DiskUsedElasticGB:    5,
+		DiskUsedInfluxDbGB:   5,
+		HighstateAgeSeconds:  5,
+		OsNeedsRestart:       1,
+		FpsEnabled:           1,
+		LksEnabled:           1,
+		TrafficMonInMbs:      5,
+		TrafficMonInDropsPps: 5,
+		TrafficManInMbs:      5,
+		TrafficManOutMbs:     5,
+		Load1m:               5,
+		Load5m:               5,
+		Load15m:              5,
+		IoWaitPct:            5,
+		ProcessJson:          "{}",
+	}
+	pm.UpdateNodeMetrics(context.Background(), absent)
+	assert.Equal(t, model.Node{
+		Id:                       "absent",
+		Role:                     "so-sensor",
+		RaidStatus:               model.NodeStatusUnknown,
+		ProcessStatus:            model.NodeStatusUnknown,
+		EventstoreStatus:         model.NodeStatusUnknown,
+		HistoricalMetricsEnabled: true,
+		Status:                   absent.Status,
+	}, *absent)
+	assert.Empty(t, pm.reported["absent"])
+
+	pm.consumptionEps = map[string]int{}
+	pm.cpuIdlePct = map[string]float64{}
+	pm.UpdateNodeMetrics(context.Background(), sensor)
+	assert.Equal(t, 0, sensor.ConsumptionEps)
+	assert.Equal(t, 0.0, sensor.CpuUsedPct)
+	assert.True(t, pm.HasReported("sensor1", metricKeyConsumptionEps))
+	assert.True(t, pm.HasReported("sensor1", metricKeyCpuUsed))
+}
+
+func TestCopyCachedValue(t *testing.T) {
+	pm := newCachedPostgresMetrics()
+	values := map[string]int{"host1": 7}
+
+	dst := 3
+	assert.True(t, copyCachedValue(pm, values, "host1", &dst, metricKeyRedisQueue))
+	assert.Equal(t, 7, dst)
+	assert.True(t, pm.reported["host1"][metricKeyRedisQueue])
+
+	dst = 3
+	assert.False(t, copyCachedValue(pm, values, "host2", &dst, metricKeyRedisQueue))
+	assert.Equal(t, 0, dst)
+	assert.Empty(t, pm.reported["host2"])
+
+	assert.True(t, copyCachedValue(pm, values, "host1", &dst, ""))
+	assert.Equal(t, 7, dst)
+	assert.Len(t, pm.reported["host1"], 1)
+}
+
+func TestRefreshCache(t *testing.T) {
+	cache := map[string]string{"host1": "old"}
+
+	refreshCache(&cache)(nil, errors.New("query failed"))
+	assert.Equal(t, map[string]string{"host1": "old"}, cache)
+
+	refreshCache(&cache)(map[string]string{}, nil)
+	assert.NotNil(t, cache)
+	assert.Empty(t, cache)
+
+	refreshCache(&cache)(map[string]string{"host2": "new"}, nil)
+	assert.Equal(t, map[string]string{"host2": "new"}, cache)
 }
 
 func TestPostgresMetrics_HasReported_StatusMaps(t *testing.T) {
