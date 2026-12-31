@@ -297,7 +297,8 @@ const jobsComponent = {
     },
     setupDateRangePicker() {
       $('#jobtimeframe').daterangepicker({
-        ranges: this.$root.generateDatePickerPreselects(),
+        // Job timeframes are parsed in the browser's zone, so the presets must be too.
+        ranges: this.$root.generateDatePickerPreselects(moment.tz.guess()),
         timePicker: true,
         timePickerSeconds: true,
         alwaysShowCalendars: true,

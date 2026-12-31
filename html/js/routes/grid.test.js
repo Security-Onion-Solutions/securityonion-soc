@@ -414,6 +414,16 @@ test('refresh on metrics tab', () => {
 	expect(comp.loadHistoricalMetrics).toHaveBeenCalledWith(true);
 });
 
+// Must run before the zone watcher tests, which replace saveTimezone with a mock.
+test('saveTimezone', () => {
+	const origZone = comp.zone;
+	comp.zone = 'Foo/Bar';
+	comp.saveTimezone();
+	comp.zone = origZone;
+	expect(comp.$root.getZone()).toBe('Foo/Bar');
+	localStorage.removeItem('timezone');
+});
+
 test('zone watcher on nodes tab', () => {
 	comp.saveTimezone = jest.fn();
 	comp.loadHistoricalMetrics = jest.fn();
@@ -434,6 +444,26 @@ test('zone watcher on metrics tab', () => {
 
 	expect(comp.saveTimezone).toHaveBeenCalled();
 	expect(comp.loadHistoricalMetrics).toHaveBeenCalledWith(true);
+});
+
+test('generateContainerLink builds the range in the chosen zone, not the browser zone', () => {
+	// Browser in US/Eastern at 11:34 local, which is 16:34 UTC.
+	moment.tz.setDefault('America/New_York');
+	jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+	const origZone = comp.zone;
+	comp.zone = 'UTC';
+
+	const link = comp.generateContainerLink({ gridId: 'grid1' }, { Name: 'so-soc' });
+	const linkNoGrid = comp.generateContainerLink({}, { Name: 'so-soc' });
+	comp.zone = origZone;
+	jest.useRealTimers();
+	moment.tz.setDefault('UTC');
+
+	expect(link.name).toBe('hunt');
+	expect(link.query.t).toBe('2026/12/16 03:34:00 PM - 2026/12/16 04:34:00 PM');
+	expect(link.query.z).toBe('UTC');
+	expect(link.query.gridId).toBe('grid1');
+	expect(linkNoGrid.query.gridId).toBeUndefined();
 });
 
 test('getMetricsContainerItems filters by metricsNodeId', () => {

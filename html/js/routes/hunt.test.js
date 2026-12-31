@@ -27,13 +27,82 @@ test('hunt sets dateRange to epoch for detections', () => {
   comp.$router.resolve.mockReturnValue({ fullPath: 'mock-path' });
   comp.loadData = jest.fn();
   
-  comp.hunt();
+  comp.zone = 'Asia/Tokyo';
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
 
-  const expectedStart = moment(0).format(comp.i18n.timePickerFormat);
-  const expectedEnd = moment().format(comp.i18n.timePickerFormat);
-  expect(comp.dateRange).toBe(`${expectedStart} - ${expectedEnd}`);
+  comp.hunt();
+  jest.useRealTimers();
+
+  expect(comp.dateRange).toBe('1970/01/01 09:00:00 AM - 2026/12/17 01:34:00 AM');
   expect(comp.loadData).toHaveBeenCalledTimes(1);
   expect(comp.$router.resolve).toHaveBeenCalledTimes(2);
+});
+
+test('hunt builds the relative dateRange in the chosen zone, not the browser zone', () => {
+  // Browser in US/Eastern at 11:34 local, which is 16:34 UTC.
+  moment.tz.setDefault('America/New_York');
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+  comp.isCategory = cat => cat === 'hunt';
+  comp.relativeTimeEnabled = true;
+  comp.relativeTimeValue = 24;
+  comp.relativeTimeUnit = 30; // RELATIVE_TIME_HOURS
+  comp.zone = 'UTC';
+  comp.dateRange = 'stale - range';
+  comp.$router.resolve = jest.fn();
+  comp.$router.resolve.mockReturnValue({ fullPath: 'mock-path' });
+  comp.loadData = jest.fn();
+
+  comp.hunt();
+  jest.useRealTimers();
+  moment.tz.setDefault('UTC');
+
+  expect(comp.dateRange).toBe('2026/12/15 04:34:00 PM - 2026/12/16 04:34:00 PM');
+});
+
+test('hunt relative time units map to moment units', () => {
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+  comp.zone = 'UTC';
+  comp.dateRange = '';
+  comp.relativeTimeValue = 2;
+  const start = unit => {
+    comp.relativeTimeUnit = unit;
+    return comp.getStartDate().toISOString();
+  };
+
+  expect(start(10)).toBe('2026-12-16T16:33:58.000Z');
+  expect(start(20)).toBe('2026-12-16T16:32:00.000Z');
+  expect(start(30)).toBe('2026-12-16T14:34:00.000Z');
+  expect(start(40)).toBe('2026-12-14T16:34:00.000Z');
+  expect(start(50)).toBe('2026-12-02T16:34:00.000Z');
+  expect(start(60)).toBe('2026-10-16T16:34:00.000Z');
+  jest.useRealTimers();
+});
+
+test('hunt reads an absolute dateRange in the chosen zone', () => {
+  moment.tz.setDefault('America/New_York');
+  comp.zone = 'UTC';
+  comp.dateRange = '2026/12/16 01:00:00 AM - 2026/12/16 11:34:00 AM';
+
+  const start = comp.getStartDate().toISOString();
+  const end = comp.getEndDate().toISOString();
+  moment.tz.setDefault('UTC');
+
+  expect(start).toBe('2026-12-16T01:00:00.000Z');
+  expect(end).toBe('2026-12-16T11:34:00.000Z');
+});
+
+test('hunt date picker preselects use the chosen zone', () => {
+  comp.relativeTimeEnabled = false;
+  comp.zone = 'Asia/Tokyo';
+  comp.dateRange = '2026/12/16 01:00:00 AM - 2026/12/16 11:34:00 AM';
+  comp.$root.generateDatePickerPreselects = jest.fn().mockReturnValue({});
+  const orig$ = global.$;
+  global.$ = jest.fn(() => ({ daterangepicker: jest.fn(), on: jest.fn() }));
+
+  comp.setupDateRangePicker();
+  global.$ = orig$;
+
+  expect(comp.$root.generateDatePickerPreselects).toHaveBeenCalledWith('Asia/Tokyo');
 });
 
 test('hunt does not set dateRange to epoch for non-detections category', () => {
@@ -162,9 +231,8 @@ test('sortAlertsAscending', () => {
 test('saveTimezone', () => {
   comp.zone = "Foo/Bar";
   comp.saveTimezone();
-  comp.zone = "Test";
-  comp.loadLocalSettings();
-  expect(comp.zone).toBe("Foo/Bar");
+  expect(comp.$root.getZone()).toBe("Foo/Bar");
+  localStorage.removeItem('timezone');
 });
 
 test('collapsedSections persist across reloads', () => {
@@ -1948,6 +2016,42 @@ test('buildDetectionEngineHuntQuery', () => {
   // miss, no default specified, fallback to simple query
   query = comp.buildDetectionEngineHuntQuery('strelka');
   expect(query).toBe(`tags:so-soc AND strelka | groupby log.level | groupby event.action | groupby soc.fields.error`);
+});
+
+test('hunt links carry the range in the chosen zone, not the browser zone', () => {
+  // Browser in US/Eastern at 11:34 local, which is 16:34 UTC.
+  moment.tz.setDefault('America/New_York');
+  jest.useFakeTimers().setSystemTime(new Date('2026-12-16T16:34:00.000Z'));
+  comp.zone = 'Asia/Tokyo';
+  comp.buildDetectionEngineHuntQuery = jest.fn().mockReturnValue('engine query');
+  const event = { '@timestamp': '2026-12-16T16:00:00.000Z' };
+
+  const engineLink = comp.buildDetectionEngineHuntLink('suricata');
+  const eventLink = comp.buildHuntQuestionParams({ oqlQuery: 'q1' }, event);
+  const rangeLink = comp.buildHuntQuestionParams({ oqlQuery: 'q2', range: '-15m' }, event);
+  jest.useRealTimers();
+  moment.tz.setDefault('UTC');
+
+  expect(engineLink).toStrictEqual({ name: 'hunt', query: {
+    q: 'engine query', t: '2026/12/17 12:34:00 AM - 2026/12/17 01:34:00 AM', z: 'Asia/Tokyo',
+    socExcludeToggle: false, detectionsExcludeToggle: false,
+  }});
+  expect(comp.buildDetectionEngineHuntQuery).toHaveBeenCalledWith('suricata');
+  expect(eventLink).toStrictEqual({ name: 'hunt', query: {
+    q: 'q1', t: '2026/12/17 12:59:59 AM - 2026/12/17 01:00:01 AM', z: 'Asia/Tokyo',
+  }});
+  expect(rangeLink).toStrictEqual({ name: 'hunt', query: {
+    q: 'q2', t: '2026/12/17 12:45:00 AM - 2026/12/17 01:00:00 AM', z: 'Asia/Tokyo',
+  }});
+});
+
+test('zoneChanged saves the zone and rebuilds the date picker so its presets follow', () => {
+  comp.setupDateRangePicker = jest.fn();
+  comp.zone = 'Asia/Tokyo';
+  comp.zoneChanged();
+  expect(comp.$root.getZone()).toBe('Asia/Tokyo');
+  expect(comp.setupDateRangePicker).toHaveBeenCalledTimes(1);
+  localStorage.removeItem('timezone');
 });
 
 test('lookupFieldValue', () => {

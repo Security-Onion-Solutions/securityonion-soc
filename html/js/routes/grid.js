@@ -266,7 +266,7 @@ routes.push({ path: '/grid', name: 'grid', component: {
         this.staleMetricsMs = params.staleMetricsMs;
       }
 
-      this.zone = moment.tz.guess();
+      this.zone = this.$root.getZone();
 
       this.loadData();
       this.stalenessInterval = setInterval(this.checkStaleness, STALENESS_CHECK_INTERVAL_MS);
@@ -298,9 +298,8 @@ routes.push({ path: '/grid', name: 'grid', component: {
     generateContainerLink(node, container) {
       const link = {};
       link.name = 'hunt';
-      link.query = {};
+      link.query = this.$root.getLastHourRangeQuery(this.zone);
       link.query.q = `tags:"${container.Name}" | groupby log.level | groupby event.action`;
-      link.query.t = moment().subtract(1, 'hours').format(this.i18n.timePickerFormat) + ' - ' + moment().format(this.i18n.timePickerFormat);
       link.query.socExcludeToggle = false;
       if (node.gridId) {
         link.query.gridId = node.gridId;
@@ -363,7 +362,6 @@ routes.push({ path: '/grid', name: 'grid', component: {
       localStorage['settings.grid.itemsPerPage'] = this.itemsPerPage;
     },
     loadLocalSettings() {
-      if (localStorage['timezone']) this.zone = localStorage['timezone'];
       if (localStorage['settings.grid.moreColumns']) this.moreColumns = localStorage['settings.grid.moreColumns'] == "true";
 
       if (localStorage['settings.grid.sortBy']) {
@@ -646,7 +644,7 @@ routes.push({ path: '/grid', name: 'grid', component: {
       return "success";
     },
     saveTimezone() {
-      localStorage['timezone'] = this.zone;
+      this.$root.setZone(this.zone);
     },
     toTZ(data) {
       // expecting date in format YYYY-MM-DDTHH:mm:ss.SSSSSSSSS-HH:mm

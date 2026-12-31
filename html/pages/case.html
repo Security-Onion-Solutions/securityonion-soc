@@ -998,7 +998,7 @@
 											<v-btn class="no-underline" icon variant="text" size="x-small" :to="{ name: 'hunt', query: { q: buildHuntQuery(item) } }" :title="i18n.huntForEvent" v-if="item.fields['soc_id']" data-aid="case_events_hunt" :aria-label="i18n.huntForEvent">
 												<v-icon :title="i18n.huntForEvent" class="theme-text">fa-crosshairs</v-icon>
 											</v-btn>
-											<router-link class="no-underline mx-2" :to="{ name: 'alerts', query: { q: '_id:' + item.fields.soc_id, escalated: true, acknowledged: true, t: dateToRange(item.fields['@timestamp']), tab: 'playbook', expand: item.fields.soc_id } }"
+											<router-link class="no-underline mx-2" :to="{ name: 'alerts', query: { q: '_id:' + item.fields.soc_id, escalated: true, acknowledged: true, ...$root.dateToRangeQuery(item.fields['@timestamp'], $root.getZone()), tab: 'playbook', expand: item.fields.soc_id } }"
 												target="_blank" :title="i18n.playbooksPivot" v-if="item.fields.tags.includes('alert')" data-aid="case_events_playbook" :aria-label="i18n.playbooksPivot">
 												<v-icon :title="i18n.playbooksPivot" class="theme-text">fa-book</v-icon>
 											</router-link>

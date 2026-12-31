@@ -153,6 +153,27 @@ func TestConvertToElasticRequestProgrammaticSortBy(t *testing.T) {
 	assert.Equal(t, expectedJson, actualJson)
 }
 
+func TestSetEventTime(t *testing.T) {
+	tests := []struct {
+		name     string
+		payload  map[string]interface{}
+		expected string
+	}{
+		{"utc", map[string]interface{}{"@timestamp": "2026-12-31T14:30:54.818Z"}, "2026-12-31T14:30:54.818Z"},
+		{"offset is converted to UTC", map[string]interface{}{"@timestamp": "2026-12-31T09:30:54.81882089-05:00"}, "2026-12-31T14:30:54.818Z"},
+		{"alternate field with offset", map[string]interface{}{"timestamp": "2026-12-31T23:30:54.818+09:00"}, "2026-12-31T14:30:54.818Z"},
+		{"missing", map[string]interface{}{}, "0001-01-01T00:00:00.000Z"},
+		{"unparseable", map[string]interface{}{"@timestamp": "x"}, "0001-01-01T00:00:00.000Z"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			event := &model.EventRecord{Payload: test.payload}
+			setEventTime(event)
+			assert.Equal(t, test.expected, event.Timestamp)
+		})
+	}
+}
+
 func TestConvertFromElasticResultsSuccess(t *testing.T) {
 	esData, err := os.ReadFile("converter_response.json")
 	assert.Nil(t, err)

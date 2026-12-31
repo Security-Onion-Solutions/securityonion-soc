@@ -34,7 +34,7 @@
 								<v-select id="autoRefresh" class="ml-" :disabled="loading()" v-model="autoRefreshInterval" @update:focused="autoRefreshIntervalChanged" :items="autoRefreshIntervals" :label="i18n.autoRefresh" prepend-icon="fa-hourglass-half"></v-select>
 							</span>
 							<span :data-aid="'timezone_select_' + category" v-if="!isCategory('detections')">
-								<v-select :disabled="loading()" @update:model-value="zone = $event; saveTimezone()" v-model="zone" :items="$root.timezones" :label="i18n.timezoneHelp" prepend-icon="fa-user-clock"></v-select>
+								<v-select :disabled="loading()" @update:model-value="zone = $event; zoneChanged()" v-model="zone" :items="$root.timezones" :label="i18n.timezoneHelp" prepend-icon="fa-user-clock"></v-select>
 							</span>
 							<div v-if="isCategory('detections')" class="manual-sync">
 								<div data-aid="detections_manualsync_engine_select">
@@ -223,7 +223,7 @@
 						<div class="so-stat-text">
 							<div class="so-stat-label" :id="'stat-label-' + engine">{{ i18n['cc_' + engine] }}</div>
 							<div class="so-stat-value" :aria-labelledby="'stat-label-' + engine">
-								<router-link :to="{ name: 'hunt', query: {q: buildDetectionEngineHuntQuery(engine), t: moment().subtract(1, 'hours').format(i18n.timePickerFormat) + ' - ' + moment().format(i18n.timePickerFormat), socExcludeToggle: false, detectionsExcludeToggle: false }}" style="text-decoration: none; cursor: 'pointer'" :class="$root.getDetectionEngineStatusClass(engine)" :data-aid="'detection_engine_status_' + engine" :title="i18n['detectionEngine' + $root.getDetectionEngineStatus(engine) + 'Help']">
+								<router-link :to="buildDetectionEngineHuntLink(engine)" style="text-decoration: none; cursor: 'pointer'" :class="$root.getDetectionEngineStatusClass(engine)" :data-aid="'detection_engine_status_' + engine" :title="i18n['detectionEngine' + $root.getDetectionEngineStatus(engine) + 'Help']">
 									{{ i18n['detectionEngine' + $root.getDetectionEngineStatus(engine)] }}
 								</router-link>
 							</div>
