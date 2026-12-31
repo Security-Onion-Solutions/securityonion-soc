@@ -2359,7 +2359,7 @@ const huntComponent = {
       return socCase.title;
     },
     saveTimezone() {
-      localStorage['timezone'] = this.zone;
+      this.$root.setZone(this.zone);
     },
     zoneChanged() {
       this.saveTimezone();

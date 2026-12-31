@@ -299,7 +299,7 @@ describe('date ranges honor the chosen zone, not the browser zone', () => {
   test('getZone returns the saved zone, else the browser zone', () => {
     localStorage.removeItem('timezone');
     expect(app.getZone()).toBe(moment.tz.guess());
-    localStorage['timezone'] = 'Asia/Tokyo';
+    app.setZone('Asia/Tokyo');
     expect(app.getZone()).toBe('Asia/Tokyo');
     localStorage.removeItem('timezone');
   });

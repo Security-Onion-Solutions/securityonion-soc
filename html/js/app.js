@@ -2354,6 +2354,9 @@ $(document).ready(function () {
         getZone() {
           return localStorage['timezone'] || moment.tz.guess();
         },
+        setZone(zone) {
+          localStorage['timezone'] = zone;
+        },
         // Route query pieces for a link into Hunt: the range text plus the zone it is written in.
         getDateRangeQuery(start, end, zone) {
           const fmt = this.i18n.timePickerFormat;

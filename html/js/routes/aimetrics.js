@@ -281,7 +281,7 @@ routes.push({ path: '/aimetrics/:userId?/:sessionId?', name: 'aimetrics', compon
       this.saveSetting('relativeTimeUnit', this.relativeTimeUnit, RELATIVE_TIME_HOURS);
       this.saveSetting('autoRefreshInterval', this.autoRefreshInterval, 0);
       this.saveSetting('collapsedSections', JSON.stringify(this.collapsedSections), '[]');
-      localStorage['timezone'] = this.zone;
+      this.$root.setZone(this.zone);
     },
     loadLocalSettings() {
       if (localStorage['settings.aimetrics.sortByUsers']) this.sortByUsers[0].key = localStorage['settings.aimetrics.sortByUsers'];

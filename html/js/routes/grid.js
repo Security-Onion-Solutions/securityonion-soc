@@ -644,7 +644,7 @@ routes.push({ path: '/grid', name: 'grid', component: {
       return "success";
     },
     saveTimezone() {
-      localStorage['timezone'] = this.zone;
+      this.$root.setZone(this.zone);
     },
     toTZ(data) {
       // expecting date in format YYYY-MM-DDTHH:mm:ss.SSSSSSSSS-HH:mm
