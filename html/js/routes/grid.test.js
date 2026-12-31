@@ -414,6 +414,16 @@ test('refresh on metrics tab', () => {
 	expect(comp.loadHistoricalMetrics).toHaveBeenCalledWith(true);
 });
 
+// Must run before the zone watcher tests, which replace saveTimezone with a mock.
+test('saveTimezone', () => {
+	const origZone = comp.zone;
+	comp.zone = 'Foo/Bar';
+	comp.saveTimezone();
+	comp.zone = origZone;
+	expect(comp.$root.getZone()).toBe('Foo/Bar');
+	localStorage.removeItem('timezone');
+});
+
 test('zone watcher on nodes tab', () => {
 	comp.saveTimezone = jest.fn();
 	comp.loadHistoricalMetrics = jest.fn();
